@@ -1,0 +1,52 @@
+{
+  "pairingSecret": "saksham-and-her-synctwo-private-key-2026",
+  "sessionState": {
+    "choice": {
+      "SAKSHAM": "HER",
+      "HER": "SAKSHAM"
+    },
+    "controller": "SAKSHAM",
+    "track": {
+      "id": "track-14",
+      "title": "Tujhe Kitna Chahen Aur (Film Version)",
+      "artist": "Jubin Nautiyal",
+      "durationMs": 276000,
+      "sourceType": "stream",
+      "audioUrl": "https://aac.saavncdn.com/807/077a4ab638285db1d767955072abbc5f_160.mp4",
+      "albumArtUrl": "https://c.saavncdn.com/807/Kabir-Singh-Hindi-2019-20240131131003-500x500.jpg",
+      "genre": "Bollywood Romance",
+      "description": "Tujhe Kitna Chahen Aur (Film Version) — Jubin Nautiyal (Full Original Length: 4:36)"
+    },
+    "playing": true,
+    "positionMs": 0,
+    "serverTime": 1793036313109,
+    "rev": 269
+  },
+  "users": {
+    "SAKSHAM": {
+      "identity": "SAKSHAM",
+      "battery": {
+        "level": 73,
+        "charging": true,
+        "isLowPowerMode": false,
+        "isManual": false,
+        "updatedAt": 1793036546475
+      },
+      "spotifyRefreshTokenEncrypted": "54bOIliFeMcxE1Z7:bhAN6HK/HddajmqnBEr63w==:nNQ/WnYnlktpm07rnT9NHt/fQdKdo3KmLDqMMIhUwHV7dBT23PBLmhrEOzLr8VjriBb50RvhPVx4tj3JSYL0LSuNKJ5otx5k0ve+GLfSxg0/d0BgXEz/YScu9kXS0af2k/FN74DB+Zk0d37CyBVSWJOfV0j5QssKdlkJC+U06KCMEyY=",
+      "spotifyTokenExpiry": 0
+    },
+    "HER": {
+      "identity": "HER",
+      "battery": {
+        "level": 100,
+        "charging": true,
+        "isLowPowerMode": false,
+        "isManual": false,
+        "updatedAt": 1793036584786
+      },
+      "spotifyAccessToken": "BQAV-bl-ttyOUPsuGS0l-AHrq48BofVZ1gNP-pDUtwR1L1P1belNZ8dgfurU_brYE2zndfSGsoLiHBH74P8DKVfeanLB2A3fBuS7T5D4tvpKXXwDB7_pUMHVJEzohcRw987EKWsjdJOuuVnKf6IMNQdELp9apxBTd5YWDRfkdbgtY_uYNwW9InjLcx2tj7GkzYS3udZOpu1D4_l_-h81c0L7yUAdlSay4TLNCJV3oNHaIOkxv7UkujRCuXld82HpFCpW3zI3EQ",
+      "spotifyRefreshTokenEncrypted": "+6z2BmegmXcuQgy4:P74Mskzar5LTaapofc1EFw==:jSrvhpc4yp4c/hiB8ND/GPbvZhKBtWJkybhf3Ua9KmpnppRMwDa0kX+NpkjiXPzUyyzAWKUm4oJpeavyfzwLztI+4oID5q9llqYf2EFu1Iigkpt2wywiMRvwDc4eneQTIOSCy0xOhKhuFD7+Lqwo6Rdlc7OIKBOCTa61te5rdlpdJ3s=",
+      "spotifyTokenExpiry": 1792928394238
+    }
+  }
+}

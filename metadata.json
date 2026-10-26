@@ -1,0 +1,7 @@
+{
+  "name": "SyncTwo — Private Music Sync for Saksham & Her",
+  "description": "Private, low-latency synchronized music listener and playback follower designed specifically for Saksham and Her.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+
