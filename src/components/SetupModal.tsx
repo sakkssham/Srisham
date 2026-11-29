@@ -5,7 +5,7 @@
 
 import React, { useState } from 'react';
 import { UserIdentity } from '../lib/session-state.js';
-import { KeyRound, Smartphone, Sparkles, Check, ArrowRight, ShieldCheck, HelpCircle } from 'lucide-react';
+import { KeyRound, ArrowRight, Disc3 } from 'lucide-react';
 
 interface SetupModalProps {
   onComplete: (identity: UserIdentity, pairingSecret: string) => void;
@@ -18,7 +18,6 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
   const [isVerifying, setIsVerifying] = useState<boolean>(false);
 
   const handleGenerateSecret = () => {
-    // Generate a secure 24-character readable key
     const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
     let result = 'sync-';
     for (let i = 0; i < 16; i++) {
@@ -74,27 +73,33 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-neutral-950/90 backdrop-blur-md">
-      <div className="w-full max-w-md bg-neutral-900 border border-neutral-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 text-neutral-100 animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#050506] overflow-y-auto">
+      {/* Soft ambient glass aura */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0"
+        style={{
+          background:
+            'radial-gradient(60% 50% at 30% 25%, rgba(216, 167, 167, 0.16) 0%, transparent 65%), radial-gradient(55% 45% at 75% 75%, rgba(139, 124, 168, 0.14) 0%, transparent 65%)',
+        }}
+      />
+
+      <div className="liquid-glass-surface liquid-glass-refract w-full max-w-[440px] rounded-[32px] p-6 sm:p-8 space-y-6 text-white/94 relative overflow-hidden page-transition-in">
         {/* Header */}
-        <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 mb-1">
-            <Sparkles className="w-6 h-6" />
+        <div className="text-center space-y-2 relative z-10">
+          <div className="inline-flex items-center justify-center w-14 h-14 rounded-full liquid-glass-inner mb-1">
+            <Disc3 className="w-6 h-6 stroke-[1.6]" style={{ color: 'var(--accent)' }} />
           </div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-            Srisham Setup
-          </h1>
-          <p className="text-xs sm:text-sm text-neutral-400">
+          <h1 className="type-display text-[30px] leading-tight">Srisham</h1>
+          <p className="type-caption">
             Private synchronized listening for Saksham &amp; Her
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form onSubmit={handleSubmit} className="space-y-6 relative z-10">
           {/* Identity Selection */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-400">
-              1. Who is using this device?
-            </label>
+            <label className="type-micro block">1. Who is using this device?</label>
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
@@ -103,14 +108,16 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
                   setSelectedIdentity('SAKSHAM');
                   setError(null);
                 }}
-                className={`py-4 px-3 rounded-2xl border text-center transition-all duration-200 flex flex-col items-center gap-1.5 min-h-[72px] ${
-                  selectedIdentity === 'SAKSHAM'
-                    ? 'border-emerald-500 bg-emerald-500/15 text-white shadow-lg shadow-emerald-500/10 ring-2 ring-emerald-500/30'
-                    : 'border-neutral-800 bg-neutral-950/50 text-neutral-400 hover:border-neutral-700 hover:text-neutral-200'
-                }`}
+                className="liquid-glass-inner glass-press py-4 px-3 rounded-[22px] text-center flex flex-col items-center gap-1 min-h-[76px] cursor-pointer"
+                style={{
+                  background:
+                    selectedIdentity === 'SAKSHAM'
+                      ? 'linear-gradient(145deg, color-mix(in srgb, var(--accent-soft) 80%, rgba(255,255,255,0.16)) 0%, color-mix(in srgb, var(--accent-soft) 38%, rgba(255,255,255,0.05)) 100%)'
+                      : undefined,
+                }}
               >
-                <span className="text-sm sm:text-base font-bold">SAKSHAM</span>
-                <span className="text-[11px] text-neutral-400">Android / Chrome</span>
+                <span className="text-[14px] font-semibold tracking-wide text-white/94">SAKSHAM</span>
+                <span className="text-[11px] text-white/54">Android / Chrome</span>
               </button>
 
               <button
@@ -120,28 +127,31 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
                   setSelectedIdentity('HER');
                   setError(null);
                 }}
-                className={`py-4 px-3 rounded-2xl border text-center transition-all duration-200 flex flex-col items-center gap-1.5 min-h-[72px] ${
-                  selectedIdentity === 'HER'
-                    ? 'border-emerald-500 bg-emerald-500/15 text-white shadow-lg shadow-emerald-500/10 ring-2 ring-emerald-500/30'
-                    : 'border-neutral-800 bg-neutral-950/50 text-neutral-400 hover:border-neutral-700 hover:text-neutral-200'
-                }`}
+                className="liquid-glass-inner glass-press py-4 px-3 rounded-[22px] text-center flex flex-col items-center gap-1 min-h-[76px] cursor-pointer"
+                style={{
+                  background:
+                    selectedIdentity === 'HER'
+                      ? 'linear-gradient(145deg, color-mix(in srgb, var(--accent-soft) 80%, rgba(255,255,255,0.16)) 0%, color-mix(in srgb, var(--accent-soft) 38%, rgba(255,255,255,0.05)) 100%)'
+                      : undefined,
+                }}
               >
-                <span className="text-sm sm:text-base font-bold">HER</span>
-                <span className="text-[11px] text-neutral-400">iPhone / iOS Safari</span>
+                <span className="text-[14px] font-semibold tracking-wide text-white/94">HER</span>
+                <span className="text-[11px] text-white/54">iPhone / iOS Safari</span>
               </button>
             </div>
           </div>
 
           {/* Pairing Secret */}
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <label htmlFor="pairing-secret-input" className="text-xs font-semibold uppercase tracking-wider text-neutral-400 flex items-center gap-1.5">
-                <KeyRound className="w-3.5 h-3.5 text-neutral-400" />
-                <span>2. Shared Pairing Secret (Min 16 chars)</span>
-              </label>
-            </div>
+            <label
+              htmlFor="pairing-secret-input"
+              className="type-micro flex items-center gap-1.5"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-white/50" />
+              <span>2. Shared Pairing Secret (Min 16 chars)</span>
+            </label>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <input
                 id="pairing-secret-input"
                 type="text"
@@ -151,7 +161,7 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
                   setError(null);
                 }}
                 placeholder="Paste the secret you both share..."
-                className="w-full px-4 py-3 bg-neutral-950 border border-neutral-800 rounded-xl font-mono text-sm text-white placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition"
+                className="liquid-glass-inner w-full px-4 py-3 min-h-[44px] rounded-[18px] font-mono text-[13px] text-white/94 placeholder:text-white/38 transition"
                 autoComplete="off"
                 spellCheck="false"
               />
@@ -160,43 +170,48 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
                 <button
                   type="button"
                   onClick={handleUseDefaultTestKey}
-                  className="text-[11px] text-emerald-400 hover:text-emerald-300 bg-emerald-950/40 border border-emerald-800/40 px-2.5 py-1 rounded-lg transition"
+                  className="liquid-glass-inner glass-press text-[11px] font-medium px-3.5 py-2 rounded-full cursor-pointer"
+                  style={{ color: 'var(--accent)' }}
                 >
                   Fill Default Test Secret
                 </button>
                 <button
                   type="button"
                   onClick={handleGenerateSecret}
-                  className="text-[11px] text-neutral-300 hover:text-white bg-neutral-800 px-2.5 py-1 rounded-lg transition"
+                  className="liquid-glass-inner glass-press text-[11px] font-medium text-white/75 hover:text-white/95 px-3.5 py-2 rounded-full cursor-pointer"
                 >
                   Generate New Secret
                 </button>
               </div>
             </div>
-            <p className="text-[11px] text-neutral-400 leading-relaxed">
-              Both phones must use the exact same secret. It encrypts tokens at rest and authorizes your session.
+            <p className="text-[11px] text-white/48 leading-relaxed">
+              Both phones must use the exact same secret to authorize your private listening session.
             </p>
           </div>
 
-          {/* Error Message */}
           {error && (
-            <div role="alert" className="p-3 bg-rose-950/50 border border-rose-800/50 rounded-xl text-xs text-rose-300">
+            <div role="alert" className="px-4 py-3 rounded-[18px] bg-rose-500/15 text-[12px] text-rose-200">
               {error}
             </div>
           )}
 
-          {/* Enter Button */}
           <button
             type="submit"
             disabled={isVerifying || !selectedIdentity || pairingSecret.trim().length < 16}
-            className="w-full py-4 px-6 rounded-2xl bg-emerald-500 text-neutral-950 font-bold text-sm tracking-wide shadow-xl shadow-emerald-500/20 hover:bg-emerald-400 active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center justify-center gap-2"
+            className="glass-press w-full py-3.5 px-6 min-h-[48px] rounded-full font-medium text-[14px] disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+            style={{
+              background:
+                'linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #ffffff) 0%, var(--accent) 100%)',
+              color: 'var(--accent-ink)',
+              boxShadow: '0 10px 28px -6px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.45)',
+            }}
           >
             {isVerifying ? (
               <span>Verifying pairing...</span>
             ) : (
               <>
                 <span>Enter Private Session</span>
-                <ArrowRight className="w-4 h-4" />
+                <ArrowRight className="w-4 h-4 stroke-[2]" />
               </>
             )}
           </button>

@@ -14,6 +14,11 @@ import {
   DEFAULT_TEST_TRACK,
 } from '../lib/session-state.js';
 import { ROMANTIC_55_PLAYLIST } from '../lib/romantic-playlist.js';
+import {
+  SharedNote,
+  MAX_SESSION_NOTES,
+  validateSharedNote,
+} from '../lib/shared-notes.js';
 import { appStorage } from './storage.js';
 import { spotifyService } from './spotify-client.js';
 
@@ -32,6 +37,8 @@ export class SyncServer {
   private livenessTimer: NodeJS.Timeout | null = null;
   private lastFollowerDriftCheckTime: number = 0;
   private lastSpotifyCommandRtt: number = 120;
+  // Ephemeral session-only shared notes (in-memory only, clears when session restarts)
+  private sessionNotes: SharedNote[] = [];
 
   constructor() {}
 
@@ -66,6 +73,7 @@ export class SyncServer {
             client.ws.terminate();
           } catch {}
           this.clients.delete(id);
+          appStorage.updateUser(id, { lastActiveAt: client.lastHeartbeat || now });
           changed = true;
         }
       }
@@ -157,6 +165,9 @@ export class SyncServer {
           messageCountWindow: 0,
         });
 
+        // Record active timestamp on connection
+        appStorage.updateUser(identity, { lastActiveAt: Date.now() });
+
         ws.send(JSON.stringify({
           type: 'auth_result',
           success: true,
@@ -179,15 +190,29 @@ export class SyncServer {
 
       const now = Date.now();
       client.lastHeartbeat = now;
+      // Periodically persist lastActiveAt (throttle every 30s)
+      const currentStored = appStorage.getUser(clientIdentity);
+      if (!currentStored.lastActiveAt || now - currentStored.lastActiveAt > 30000) {
+        appStorage.updateUser(clientIdentity, { lastActiveAt: now });
+      }
 
-      // 3. Rate limiting (max 30 messages per second)
+      // 3. High-throughput rate limiting: allow up to 200/s for real-time drawing/cursor/pings, 40/s for mutations
+      const isDrawingOrPing =
+        data.type === 'draw_active_stroke' ||
+        data.type === 'draw_cursor' ||
+        data.type === 'draw_stroke' ||
+        data.type === 'draw_undo' ||
+        data.type === 'draw_clear' ||
+        data.type === 'ping';
+
       if (now - client.lastMessageTime > 1000) {
         client.lastMessageTime = now;
         client.messageCountWindow = 0;
       }
       client.messageCountWindow++;
-      if (client.messageCountWindow > 30) {
-        ws.send(JSON.stringify({ type: 'error', message: 'Rate limit exceeded (too many messages)' }));
+      const maxLimit = isDrawingOrPing ? 250 : 50;
+      if (client.messageCountWindow > maxLimit) {
+        ws.send(JSON.stringify({ type: 'error', message: 'Rate limit exceeded' }));
         return;
       }
 
@@ -270,11 +295,240 @@ export class SyncServer {
         this.broadcastState();
         return;
       }
+
+      // Handle Listener Names Update
+      if (data.type === 'update_listener_names' && data.names) {
+        appStorage.setListenerNames(data.names);
+        this.broadcastState();
+        return;
+      }
+
+      // Handle Listener Names Reset to Fixed (Him, Her)
+      if (data.type === 'reset_listener_names') {
+        appStorage.resetListenerNames();
+        this.broadcastState();
+        return;
+      }
+
+      // 8. Collaborative Real-time Drawing Events
+      if (data.type === 'draw_active_stroke' && data.stroke) {
+        const update = {
+          ...data.stroke,
+          author: clientIdentity,
+        };
+        // If stroke has ended, commit to permanent storage!
+        if (data.stroke.isEnd && Array.isArray(data.stroke.points) && data.stroke.points.length > 0) {
+          appStorage.addDrawingStroke({
+            id: data.stroke.id,
+            points: data.stroke.points,
+            color: data.stroke.color,
+            width: data.stroke.width,
+            author: clientIdentity,
+            timestamp: Date.now(),
+          });
+        }
+        // Broadcast immediately to partner with zero lag
+        const broadcastMsg = JSON.stringify({
+          type: 'draw_active_stroke',
+          stroke: update,
+        });
+        for (const [_, cl] of this.clients) {
+          if (cl.ws.readyState === WebSocket.OPEN && cl.ws !== ws) {
+            try { cl.ws.send(broadcastMsg); } catch {}
+          }
+        }
+        return;
+      }
+
+      if (data.type === 'draw_stroke' && data.stroke) {
+        const stroke = {
+          ...data.stroke,
+          author: clientIdentity,
+          timestamp: Date.now(),
+        };
+        appStorage.addDrawingStroke(stroke);
+        const broadcastMsg = JSON.stringify({
+          type: 'draw_stroke',
+          stroke,
+        });
+        for (const [_, cl] of this.clients) {
+          if (cl.ws.readyState === WebSocket.OPEN && cl.ws !== ws) {
+            try { cl.ws.send(broadcastMsg); } catch {}
+          }
+        }
+        return;
+      }
+
+      if (data.type === 'draw_cursor' && data.cursor) {
+        const cursor = {
+          ...data.cursor,
+          author: clientIdentity,
+          timestamp: Date.now(),
+        };
+        const broadcastMsg = JSON.stringify({
+          type: 'draw_cursor',
+          cursor,
+        });
+        for (const [_, cl] of this.clients) {
+          if (cl.ws.readyState === WebSocket.OPEN && cl.ws !== ws) {
+            try { cl.ws.send(broadcastMsg); } catch {}
+          }
+        }
+        return;
+      }
+
+      if (data.type === 'draw_undo') {
+        appStorage.undoLastDrawingStroke(clientIdentity);
+        const broadcastMsg = JSON.stringify({
+          type: 'draw_sync',
+          strokes: appStorage.getDrawingStrokes(),
+        });
+        for (const [_, cl] of this.clients) {
+          if (cl.ws.readyState === WebSocket.OPEN) {
+            try { cl.ws.send(broadcastMsg); } catch {}
+          }
+        }
+        return;
+      }
+
+      if (data.type === 'draw_clear') {
+        appStorage.clearDrawingStrokes();
+        const broadcastMsg = JSON.stringify({
+          type: 'draw_clear',
+        });
+        for (const [_, cl] of this.clients) {
+          if (cl.ws.readyState === WebSocket.OPEN) {
+            try { cl.ws.send(broadcastMsg); } catch {}
+          }
+        }
+        return;
+      }
+
+      // 9. Real-Time Floating Heart Reaction Event
+      if (data.type === 'send_heart') {
+        const payload = JSON.stringify({
+          type: 'receive_heart',
+          heart: {
+            id: `heart-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            sender: clientIdentity,
+            timestamp: Date.now(),
+            count: Number(data.count) || 1,
+          },
+        });
+        for (const [_, cl] of this.clients) {
+          if (cl.ws.readyState === WebSocket.OPEN && cl.ws !== ws) {
+            try { cl.ws.send(payload); } catch {}
+          }
+        }
+        return;
+      }
+
+      // 10. Synchronized Haptic Heartbeat Event ("Hold to feel my pulse")
+      if (data.type === 'heartbeat_start' || data.type === 'heartbeat_stop' || data.type === 'heartbeat_pulse') {
+        const payload = JSON.stringify({
+          type: data.type,
+          sender: clientIdentity,
+          timestamp: Date.now(),
+          bpm: Number(data.bpm) || 72,
+        });
+        for (const [_, cl] of this.clients) {
+          if (cl.ws.readyState === WebSocket.OPEN && cl.ws !== ws) {
+            try { cl.ws.send(payload); } catch {}
+          }
+        }
+        return;
+      }
+
+      // 11. Ephemeral Session Shared Notes (300-word limit, server-authoritative identity & track dedication)
+      if (data.type === 'note_create') {
+        const validation = validateSharedNote(typeof data.text === 'string' ? data.text : '');
+        if (!validation.valid) {
+          ws.send(JSON.stringify({ type: 'error', message: validation.error || 'Invalid note' }));
+          return;
+        }
+
+        const rawId = typeof data.id === 'string' ? data.id.trim().slice(0, 64) : '';
+        const noteId = rawId || `note-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+        // Idempotency guard against duplicate sends or reconnect races
+        if (this.sessionNotes.some((n) => n.id === noteId)) {
+          return;
+        }
+
+        const currentTrack = appStorage.getSessionState().track;
+        const dedicatedTrack = data.dedicateToCurrentTrack
+          ? {
+              id: String(currentTrack.id).slice(0, 80),
+              title: String(currentTrack.title).slice(0, 120),
+              artist: String(currentTrack.artist).slice(0, 120),
+            }
+          : undefined;
+
+        const note: SharedNote = {
+          id: noteId,
+          author: clientIdentity,
+          text: validation.sanitized,
+          wordCount: validation.wordCount,
+          createdAt: Date.now(),
+          dedicatedTrack,
+        };
+
+        this.sessionNotes.push(note);
+        if (this.sessionNotes.length > MAX_SESSION_NOTES) {
+          this.sessionNotes = this.sessionNotes.slice(-MAX_SESSION_NOTES);
+        }
+
+        const broadcastMsg = JSON.stringify({
+          type: 'note_added',
+          note,
+        });
+        for (const [_, cl] of this.clients) {
+          if (cl.ws.readyState === WebSocket.OPEN) {
+            try { cl.ws.send(broadcastMsg); } catch {}
+          }
+        }
+        return;
+      }
+
+      if (data.type === 'note_delete' && typeof data.id === 'string') {
+        const idx = this.sessionNotes.findIndex((n) => n.id === data.id);
+        if (idx === -1) return;
+        // Only the author of a note may delete their individual note
+        if (this.sessionNotes[idx].author !== clientIdentity) {
+          ws.send(JSON.stringify({ type: 'error', message: 'You can only delete your own notes.' }));
+          return;
+        }
+        const [removed] = this.sessionNotes.splice(idx, 1);
+        const broadcastMsg = JSON.stringify({
+          type: 'note_deleted',
+          id: removed.id,
+        });
+        for (const [_, cl] of this.clients) {
+          if (cl.ws.readyState === WebSocket.OPEN) {
+            try { cl.ws.send(broadcastMsg); } catch {}
+          }
+        }
+        return;
+      }
+
+      if (data.type === 'note_clear') {
+        this.sessionNotes = [];
+        const broadcastMsg = JSON.stringify({
+          type: 'note_cleared',
+        });
+        for (const [_, cl] of this.clients) {
+          if (cl.ws.readyState === WebSocket.OPEN) {
+            try { cl.ws.send(broadcastMsg); } catch {}
+          }
+        }
+        return;
+      }
     });
 
     ws.on('close', () => {
       if (clientIdentity && this.clients.get(clientIdentity)?.ws === ws) {
         this.clients.delete(clientIdentity);
+        appStorage.updateUser(clientIdentity, { lastActiveAt: Date.now() });
         this.broadcastState();
       }
     });
@@ -290,43 +544,59 @@ export class SyncServer {
     const sakshamClient = this.clients.get('SAKSHAM');
     const herClient = this.clients.get('HER');
 
+    const sakshamOnline = Boolean(
+      sakshamClient &&
+      sakshamClient.ws.readyState === WebSocket.OPEN &&
+      now - sakshamClient.lastHeartbeat < 10000
+    );
+
+    const herOnline = Boolean(
+      herClient &&
+      herClient.ws.readyState === WebSocket.OPEN &&
+      now - herClient.lastHeartbeat < 10000
+    );
+
     const partnerConnected = {
-      SAKSHAM: Boolean(
-        sakshamClient &&
-        sakshamClient.ws.readyState === WebSocket.OPEN &&
-        now - sakshamClient.lastHeartbeat < 10000
-      ),
-      HER: Boolean(
-        herClient &&
-        herClient.ws.readyState === WebSocket.OPEN &&
-        now - herClient.lastHeartbeat < 10000
-      ),
+      SAKSHAM: sakshamOnline,
+      HER: herOnline,
     };
 
     const isSlowMode = spotifyService.getRateLimitSlowMode();
     const notice = extraNotice || (isSlowMode ? { message: 'Sync slowed (rate limit)', level: 'warning' } : undefined);
 
+    const sakshamStored = appStorage.getUser('SAKSHAM');
+    const herStored = appStorage.getUser('HER');
+
     const payload = JSON.stringify({
       type: 'sync_state',
       sessionState,
       partners: partnerConnected,
-      batteries: {
-        SAKSHAM: appStorage.getUser('SAKSHAM').battery || null,
-        HER: appStorage.getUser('HER').battery || null,
+      lastActive: {
+        SAKSHAM: sakshamOnline ? now : (sakshamStored.lastActiveAt || null),
+        HER: herOnline ? now : (herStored.lastActiveAt || null),
       },
+      batteries: {
+        SAKSHAM: sakshamStored.battery || null,
+        HER: herStored.battery || null,
+      },
+      listenerNames: appStorage.getListenerNames(),
+      drawingStrokes: appStorage.getDrawingStrokes(),
+      sharedNotes: this.sessionNotes,
       notice,
       users: {
         SAKSHAM: {
-          spotifyConnected: Boolean(appStorage.getUser('SAKSHAM').spotifyAccessToken),
-          spotifyDisplayName: appStorage.getUser('SAKSHAM').spotifyDisplayName,
-          spotifyIsPremium: appStorage.getUser('SAKSHAM').spotifyIsPremium,
-          deviceName: appStorage.getUser('SAKSHAM').deviceName,
+          spotifyConnected: Boolean(sakshamStored.spotifyAccessToken),
+          spotifyDisplayName: sakshamStored.spotifyDisplayName,
+          spotifyIsPremium: sakshamStored.spotifyIsPremium,
+          deviceName: sakshamStored.deviceName || 'Android',
+          lastActiveAt: sakshamOnline ? now : (sakshamStored.lastActiveAt || null),
         },
         HER: {
-          spotifyConnected: Boolean(appStorage.getUser('HER').spotifyAccessToken),
-          spotifyDisplayName: appStorage.getUser('HER').spotifyDisplayName,
-          spotifyIsPremium: appStorage.getUser('HER').spotifyIsPremium,
-          deviceName: appStorage.getUser('HER').deviceName,
+          spotifyConnected: Boolean(herStored.spotifyAccessToken),
+          spotifyDisplayName: herStored.spotifyDisplayName,
+          spotifyIsPremium: herStored.spotifyIsPremium,
+          deviceName: herStored.deviceName || 'iPhone',
+          lastActiveAt: herOnline ? now : (herStored.lastActiveAt || null),
         },
       },
     });

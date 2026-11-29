@@ -69,35 +69,37 @@ export const PWAInstallButton: React.FC = () => {
         type="button"
         onClick={handleInstallClick}
         aria-label="Install SyncTwo App"
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-neutral-800/80 hover:bg-neutral-800 border border-neutral-700/60 text-xs font-semibold text-neutral-200 transition active:scale-95 shadow-sm"
+        className="liquid-glass-pill flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold text-white/90 transition-all duration-200 active:scale-95 shadow-sm cursor-pointer hover:bg-white/15"
       >
-        <Download className="w-3.5 h-3.5 text-emerald-400" />
+        <Download className="w-3.5 h-3.5 text-emerald-300" />
         <span>Install App</span>
       </button>
 
       {/* iOS Safari Installation Instruction Modal */}
       {showIOSModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-neutral-950/80 backdrop-blur-md">
-          <div className="w-full max-w-sm bg-neutral-900 border border-neutral-800 rounded-3xl p-6 shadow-2xl space-y-4 text-neutral-100">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">Add to iPhone Home Screen</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-2xl transition-all duration-300">
+          <div className="liquid-glass-card w-full max-w-sm rounded-[32px] p-6 shadow-2xl space-y-4 text-neutral-100 relative overflow-hidden">
+            <div className="specular-glint" />
+
+            <div className="flex items-center justify-between relative z-10 pb-1">
+              <h3 className="text-base font-bold text-white tracking-tight">Add to iPhone Home Screen</h3>
               <button
                 type="button"
                 onClick={() => setShowIOSModal(false)}
-                className="p-1 text-neutral-400 hover:text-white rounded-lg"
+                className="p-1.5 text-white/60 hover:text-white rounded-full hover:bg-white/10 transition active:scale-90"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="space-y-3 text-xs text-neutral-300">
-              <div className="flex items-start gap-2.5 p-3 rounded-xl bg-neutral-950 border border-neutral-800">
-                <Share2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            <div className="space-y-3 text-xs text-white/80 relative z-10">
+              <div className="flex items-start gap-2.5 p-3 rounded-2xl bg-white/[0.04] border border-white/10 backdrop-blur-md">
+                <Share2 className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
                 <p>
                   1. Tap Safari’s <strong className="text-white">Share</strong> button in the bottom navigation bar.
                 </p>
               </div>
-              <div className="flex items-start gap-2.5 p-3 rounded-xl bg-neutral-950 border border-neutral-800">
-                <PlusSquare className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <div className="flex items-start gap-2.5 p-3 rounded-2xl bg-white/[0.04] border border-white/10 backdrop-blur-md">
+                <PlusSquare className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
                 <p>
                   2. Scroll down and tap <strong className="text-white">Add to Home Screen</strong>.
                 </p>
@@ -106,7 +108,7 @@ export const PWAInstallButton: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowIOSModal(false)}
-              className="w-full py-2.5 bg-neutral-800 hover:bg-neutral-700 text-xs font-semibold rounded-xl text-neutral-200 transition"
+              className="w-full py-3 liquid-glass-pill rounded-2xl border border-white/15 hover:bg-white/15 text-xs font-bold text-white transition-all cursor-pointer active:scale-[0.99] relative z-10"
             >
               Got it
             </button>

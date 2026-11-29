@@ -29,30 +29,32 @@ export const SegmentedControllerSwitch: React.FC<SegmentedControllerSwitchProps>
   return (
     <div className="w-full flex flex-col items-center gap-2">
       {/* Container Card */}
-      <div className="w-full bg-neutral-900/90 p-3 rounded-2xl border border-neutral-800 shadow-xl backdrop-blur-md space-y-2.5">
-        <div className="flex items-center justify-between px-1">
+      <div className="w-full liquid-glass-card p-3.5 rounded-[26px] shadow-xl relative overflow-hidden space-y-2.5">
+        <div className="specular-glint" />
+
+        <div className="flex items-center justify-between px-1 relative z-10">
           <div className="flex items-center gap-1.5">
-            <Radio className="w-3.5 h-3.5 text-emerald-400" />
-            <span className="text-[11px] font-bold tracking-wider uppercase text-neutral-300">
+            <Radio className="w-3.5 h-3.5 text-emerald-300" />
+            <span className="text-[11px] font-bold tracking-wider uppercase text-white/80">
               Active Player (DJ)
             </span>
           </div>
-          <span className="text-[10px] text-neutral-400">
+          <span className="text-[10px] text-white/50">
             Tap either name to switch DJ
           </span>
         </div>
 
         {/* The 2-Person Player Selector */}
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-2.5 relative z-10">
           {/* SAKSHAM Button */}
           <button
             type="button"
             aria-pressed={isSakshamActive}
             onClick={() => onSelectChoice('SAKSHAM')}
-            className={`relative flex flex-col items-center justify-center py-3 px-3 rounded-xl font-bold tracking-wide transition-all duration-200 active:scale-[0.98] min-h-[58px] cursor-pointer ${
+            className={`relative flex flex-col items-center justify-center py-3 px-3 rounded-2xl font-bold tracking-wide transition-all duration-200 active:scale-[0.98] min-h-[58px] cursor-pointer ${
               isSakshamActive
-                ? 'bg-gradient-to-r from-emerald-500 to-emerald-400 text-neutral-950 shadow-lg shadow-emerald-500/25 ring-2 ring-emerald-300'
-                : 'bg-neutral-800/70 hover:bg-neutral-800 text-neutral-200 hover:text-white border border-neutral-700/60'
+                ? 'bg-emerald-400 text-neutral-950 shadow-lg shadow-emerald-400/25 ring-2 ring-emerald-300'
+                : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/80 hover:text-white border border-white/10 backdrop-blur-md'
             }`}
           >
             <div className="flex items-center gap-1.5 text-sm sm:text-base font-black">
@@ -62,7 +64,7 @@ export const SegmentedControllerSwitch: React.FC<SegmentedControllerSwitchProps>
               <span>SAKSHAM</span>
               {myIdentity === 'SAKSHAM' && (
                 <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
-                  isSakshamActive ? 'bg-neutral-950/20 text-neutral-900' : 'bg-neutral-700 text-neutral-300'
+                  isSakshamActive ? 'bg-neutral-950/20 text-neutral-900' : 'bg-white/10 text-white/70'
                 }`}>
                   You
                 </span>
@@ -72,8 +74,8 @@ export const SegmentedControllerSwitch: React.FC<SegmentedControllerSwitchProps>
             <span
               className={`text-[10px] mt-0.5 font-medium ${
                 isSakshamActive
-                  ? 'text-neutral-900/90 font-bold flex items-center gap-1'
-                  : 'text-neutral-400'
+                  ? 'text-neutral-950/90 font-bold flex items-center gap-1'
+                  : 'text-white/50'
               }`}
             >
               {isSakshamActive ? (
@@ -92,10 +94,10 @@ export const SegmentedControllerSwitch: React.FC<SegmentedControllerSwitchProps>
             type="button"
             aria-pressed={isHerActive}
             onClick={() => onSelectChoice('HER')}
-            className={`relative flex flex-col items-center justify-center py-3 px-3 rounded-xl font-bold tracking-wide transition-all duration-200 active:scale-[0.98] min-h-[58px] cursor-pointer ${
+            className={`relative flex flex-col items-center justify-center py-3 px-3 rounded-2xl font-bold tracking-wide transition-all duration-200 active:scale-[0.98] min-h-[58px] cursor-pointer ${
               isHerActive
-                ? 'bg-gradient-to-r from-emerald-500 to-emerald-400 text-neutral-950 shadow-lg shadow-emerald-500/25 ring-2 ring-emerald-300'
-                : 'bg-neutral-800/70 hover:bg-neutral-800 text-neutral-200 hover:text-white border border-neutral-700/60'
+                ? 'bg-emerald-400 text-neutral-950 shadow-lg shadow-emerald-400/25 ring-2 ring-emerald-300'
+                : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/80 hover:text-white border border-white/10 backdrop-blur-md'
             }`}
           >
             <div className="flex items-center gap-1.5 text-sm sm:text-base font-black">
@@ -105,7 +107,7 @@ export const SegmentedControllerSwitch: React.FC<SegmentedControllerSwitchProps>
               <span>HER</span>
               {myIdentity === 'HER' && (
                 <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
-                  isHerActive ? 'bg-neutral-950/20 text-neutral-900' : 'bg-neutral-700 text-neutral-300'
+                  isHerActive ? 'bg-neutral-950/20 text-neutral-900' : 'bg-white/10 text-white/70'
                 }`}>
                   You
                 </span>
@@ -115,8 +117,8 @@ export const SegmentedControllerSwitch: React.FC<SegmentedControllerSwitchProps>
             <span
               className={`text-[10px] mt-0.5 font-medium ${
                 isHerActive
-                  ? 'text-neutral-900/90 font-bold flex items-center gap-1'
-                  : 'text-neutral-400'
+                  ? 'text-neutral-950/90 font-bold flex items-center gap-1'
+                  : 'text-white/50'
               }`}
             >
               {isHerActive ? (
@@ -132,10 +134,10 @@ export const SegmentedControllerSwitch: React.FC<SegmentedControllerSwitchProps>
         </div>
 
         {/* Sync Status Banner */}
-        <div className="text-[11px] text-neutral-400 text-center flex items-center justify-center gap-1 pt-0.5">
+        <div className="text-[11px] text-white/50 text-center flex items-center justify-center gap-1.5 pt-0.5 relative z-10">
           <span>Synced across both phones</span>
-          <span className="text-neutral-600">•</span>
-          <span className="text-neutral-300 font-medium">
+          <span className="text-white/30">•</span>
+          <span className="text-white/90 font-medium">
             {currentDJ === myIdentity ? 'You are the DJ' : `${currentDJ} is the DJ`}
           </span>
         </div>

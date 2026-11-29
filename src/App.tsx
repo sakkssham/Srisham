@@ -4,16 +4,15 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { UserIdentity, TrackMetadata, PlaybackMutation } from './lib/session-state.js';
+import { UserIdentity, TrackMetadata } from './lib/session-state.js';
 import { useSyncConnection } from './hooks/useSyncConnection.js';
 import { useAudioPlayer } from './hooks/useAudioPlayer.js';
 import { PlayerView } from './components/PlayerView.js';
 import { SetupModal } from './components/SetupModal.js';
 import { SpotifyManagerModal } from './components/SpotifyManagerModal.js';
 import { SettingsModal } from './components/SettingsModal.js';
-
-import { MusicBrowserModal } from './components/MusicBrowserModal.js';
-import { CustomizationModal, AppTheme, VisualizerStyle, AudioEqPreset } from './components/CustomizationModal.js';
+import { AppTheme, VisualizerStyle, AudioEqPreset } from './components/CustomizationModal.js';
+import { LiquidGlassMood } from './lib/mood-theme.js';
 
 export default function App() {
   const [identity, setIdentity] = useState<UserIdentity | null>(() => {
@@ -49,8 +48,12 @@ export default function App() {
     return (localStorage.getItem('synctwo_theme') as AppTheme) || 'emerald';
   });
 
+  const [glassMood, setGlassMood] = useState<LiquidGlassMood>(() => {
+    return (localStorage.getItem('synctwo_glass_mood') as LiquidGlassMood) || 'auto';
+  });
+
   const [visualizer, setVisualizer] = useState<VisualizerStyle>(() => {
-    return (localStorage.getItem('synctwo_visualizer') as VisualizerStyle) || 'vinyl';
+    return (localStorage.getItem('synctwo_visualizer') as VisualizerStyle) || 'cover';
   });
 
   const [eq, setEq] = useState<AudioEqPreset>(() => {
@@ -61,13 +64,14 @@ export default function App() {
     return localStorage.getItem('synctwo_show_lyrics') !== 'false';
   });
 
-  const [showMusicModal, setShowMusicModal] = useState<boolean>(false);
-  const [showCustomizationModal, setShowCustomizationModal] = useState<boolean>(false);
+  const [ambientAtmosphere, setAmbientAtmosphere] = useState<boolean>(() => {
+    return localStorage.getItem('synctwo_ambient_atmosphere') !== 'false';
+  });
+
   const [showSpotifyModal, setShowSpotifyModal] = useState<boolean>(false);
   const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
-  const [initialNotice, setInitialNotice] = useState<string | null>(null);
+  const [, setInitialNotice] = useState<string | null>(null);
 
-  // Persist identity and secret if set (e.g. from instant link)
   useEffect(() => {
     if (identity) {
       localStorage.setItem('synctwo_identity', identity);
@@ -77,7 +81,11 @@ export default function App() {
     }
   }, [identity, pairingSecret]);
 
-  // Save customization changes
+  const handleMoodChange = (newMood: LiquidGlassMood) => {
+    setGlassMood(newMood);
+    localStorage.setItem('synctwo_glass_mood', newMood);
+  };
+
   const handleThemeChange = (newTheme: AppTheme) => {
     setTheme(newTheme);
     localStorage.setItem('synctwo_theme', newTheme);
@@ -98,7 +106,11 @@ export default function App() {
     localStorage.setItem('synctwo_show_lyrics', val ? 'true' : 'false');
   };
 
-  // Register minimal PWA service worker
+  const handleToggleAmbientAtmosphere = (val: boolean) => {
+    setAmbientAtmosphere(val);
+    localStorage.setItem('synctwo_ambient_atmosphere', val ? 'true' : 'false');
+  };
+
   useEffect(() => {
     if ('serviceWorker' in navigator && process.env.NODE_ENV !== 'development') {
       navigator.serviceWorker
@@ -107,7 +119,6 @@ export default function App() {
     }
   }, []);
 
-  // Handle incoming Spotify PKCE OAuth callback in URL
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
     const code = urlParams.get('code');
@@ -115,7 +126,6 @@ export default function App() {
 
     if (code && state) {
       const savedRedirect = localStorage.getItem('spotify_auth_redirect') || `${window.location.origin}/`;
-      // Clean up URL
       window.history.replaceState({}, document.title, window.location.pathname);
 
       fetch('/api/spotify/callback', {
@@ -162,20 +172,41 @@ export default function App() {
     localStorage.setItem('synctwo_identity', newIdentity);
   }, []);
 
-  // WebSocket Sync connection
+  // WebSocket Sync connection (untouched)
   const {
     connectionState,
     sessionState,
     partners,
+    lastActive,
     batteries,
     notice,
     clearNotice,
     rtt,
     offset,
     clockSync,
+    drawingStrokes,
+    partnerActiveStroke,
+    partnerCursor,
+    incomingHeart,
+    partnerHeartbeat,
     sendChoice,
     sendPlaybackMutation,
     sendBatteryUpdate,
+    sendDrawingStroke,
+    sendActiveStroke,
+    sendDrawingCursor,
+    sendDrawingUndo,
+    sendDrawingClear,
+    sendHeart,
+    sendHeartbeatStart,
+    sendHeartbeatStop,
+    listenerNames,
+    sendUpdateListenerNames,
+    sendResetListenerNames,
+    sharedNotes,
+    sendSharedNote,
+    deleteSharedNote,
+    clearSharedNotes,
   } = useSyncConnection(identity, pairingSecret);
 
   const isController = sessionState.controller === identity;
@@ -183,7 +214,7 @@ export default function App() {
   const partnerBattery = identity ? batteries[partnerIdentity] : null;
   const myBattery = identity ? batteries[identity] : null;
 
-  // Audio Player for Test tone source
+  // Audio Player (untouched)
   const {
     currentPositionMs,
     driftInfo,
@@ -199,12 +230,15 @@ export default function App() {
     onControllerMutation: sendPlaybackMutation,
   });
 
-  const handleSelectTrack = useCallback((track: TrackMetadata) => {
-    sendPlaybackMutation({
-      type: 'change_track',
-      track,
-    });
-  }, [sendPlaybackMutation]);
+  const handleSelectTrack = useCallback(
+    (track: TrackMetadata) => {
+      sendPlaybackMutation({
+        type: 'change_track',
+        track,
+      });
+    },
+    [sendPlaybackMutation]
+  );
 
   const handleSwitchToTestSource = useCallback(() => {
     fetch('/api/source/switch', {
@@ -214,19 +248,19 @@ export default function App() {
     }).catch((e) => console.warn('Failed switching to test source:', e));
   }, []);
 
-  // If not configured, render setup modal
   if (!identity || !pairingSecret) {
     return <SetupModal onComplete={handleSetupComplete} />;
   }
 
   return (
-    <>
+    <div className="min-h-[100dvh] w-full bg-[#050506] relative overflow-hidden">
       <PlayerView
         myIdentity={identity}
         pairingSecret={pairingSecret}
         connectionState={connectionState}
         sessionState={sessionState}
         partners={partners}
+        lastActive={lastActive}
         batteries={batteries}
         partnerBattery={partnerBattery}
         myBattery={myBattery}
@@ -238,42 +272,50 @@ export default function App() {
         volume={volume}
         isAudioUnlocked={isAudioUnlocked}
         theme={theme}
+        onChangeTheme={handleThemeChange}
+        glassMood={glassMood}
+        onChangeMood={handleMoodChange}
+        ambientAtmosphere={ambientAtmosphere}
+        onToggleAmbientAtmosphere={handleToggleAmbientAtmosphere}
         visualizer={visualizer}
+        onChangeVisualizer={handleVisualizerChange}
+        eq={eq}
+        onChangeEq={handleEqChange}
         showLyrics={showLyrics}
+        onToggleLyrics={handleToggleLyrics}
+        isController={isController}
+        isSettingsOpen={showSettingsModal}
         notice={notice}
+        drawingStrokes={drawingStrokes}
+        partnerActiveStroke={partnerActiveStroke}
+        partnerCursor={partnerCursor}
         onClearNotice={clearNotice}
         onSelectChoice={sendChoice}
+        onSelectTrack={handleSelectTrack}
         onMutation={sendPlaybackMutation}
         onDelayTrimChange={handleDelayTrimChange}
         onVolumeChange={setVolume}
         onUnlockAudio={unlockAudio}
         onUpdateMyBattery={sendBatteryUpdate}
-        onOpenMusicBrowser={() => setShowMusicModal(true)}
-        onOpenCustomization={() => setShowCustomizationModal(true)}
         onOpenSpotifyManager={() => setShowSpotifyModal(true)}
         onOpenSettings={() => setShowSettingsModal(true)}
-      />
-
-      <MusicBrowserModal
-        isOpen={showMusicModal}
-        onClose={() => setShowMusicModal(false)}
-        currentTrackId={sessionState.track.id}
-        isController={isController}
-        onSelectTrack={handleSelectTrack}
-        onOpenSpotifyConnect={() => setShowSpotifyModal(true)}
-      />
-
-      <CustomizationModal
-        isOpen={showCustomizationModal}
-        onClose={() => setShowCustomizationModal(false)}
-        currentTheme={theme}
-        onChangeTheme={handleThemeChange}
-        currentVisualizer={visualizer}
-        onChangeVisualizer={handleVisualizerChange}
-        currentEq={eq}
-        onChangeEq={handleEqChange}
-        showLyrics={showLyrics}
-        onToggleLyrics={handleToggleLyrics}
+        onSendDrawingStroke={sendDrawingStroke}
+        onSendActiveStroke={sendActiveStroke}
+        onSendDrawingCursor={sendDrawingCursor}
+        onDrawingUndo={sendDrawingUndo}
+        onDrawingClear={sendDrawingClear}
+        incomingHeart={incomingHeart}
+        onSendHeart={sendHeart}
+        partnerHeartbeat={partnerHeartbeat}
+        onSendHeartbeatStart={sendHeartbeatStart}
+        onSendHeartbeatStop={sendHeartbeatStop}
+        listenerNames={listenerNames}
+        onUpdateListenerNames={sendUpdateListenerNames}
+        onResetListenerNames={sendResetListenerNames}
+        sharedNotes={sharedNotes}
+        onSendSharedNote={sendSharedNote}
+        onDeleteSharedNote={deleteSharedNote}
+        onClearSharedNotes={clearSharedNotes}
       />
 
       <SpotifyManagerModal
@@ -291,7 +333,10 @@ export default function App() {
         pairingSecret={pairingSecret}
         onUpdateIdentity={handleUpdateIdentity}
         onResetSession={handleResetSession}
+        listenerNames={listenerNames}
+        onUpdateListenerNames={sendUpdateListenerNames}
+        onResetListenerNames={sendResetListenerNames}
       />
-    </>
+    </div>
   );
 }

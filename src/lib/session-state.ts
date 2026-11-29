@@ -38,13 +38,13 @@ export interface PlaybackMutation {
 }
 
 export const DEFAULT_TEST_TRACK: TrackMetadata = {
-  id: 'track-01',
-  title: 'Tum Hi Ho',
+  id: 'track-sanam-re',
+  title: 'Sanam Re',
   artist: 'Arijit Singh, Mithoon',
-  durationMs: 262000,
+  durationMs: 308000,
   sourceType: 'stream',
-  audioUrl: 'https://aac.saavncdn.com/430/5c5ea5cc00e3bff45616013226f376fe_160.mp4',
-  albumArtUrl: 'https://c.saavncdn.com/430/Aashiqui-2-Hindi-2013-500x500.jpg',
+  audioUrl: 'https://aac.saavncdn.com/139/26a640ce1b8ca44d7159c3fdf9b646c2_160.mp4',
+  albumArtUrl: '',
   genre: 'Bollywood Romance',
 };
 

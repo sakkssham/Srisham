@@ -416,13 +416,11 @@ const wss = new WebSocketServer({ noServer: true });
 syncServer.init(wss);
 
 server.on('upgrade', (request, socket, head) => {
-  const pathname = new URL(request.url || '', `http://${request.headers.host}`).pathname;
-  if (pathname === '/ws') {
+  const pathname = (request.url || '').split('?')[0];
+  if (pathname === '/ws' || pathname.endsWith('/ws')) {
     wss.handleUpgrade(request, socket, head, (ws) => {
       wss.emit('connection', ws, request);
     });
-  } else {
-    socket.destroy();
   }
 });
 

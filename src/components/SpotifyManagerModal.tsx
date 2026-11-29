@@ -15,7 +15,6 @@ import {
   Smartphone,
   ExternalLink,
   LogOut,
-  X,
   Copy,
   Check,
   Settings2,
@@ -24,6 +23,7 @@ import {
   Radio,
 } from 'lucide-react';
 import { generateRandomString, generateCodeChallenge } from '../lib/pkce.js';
+import { LiquidGlassSheet } from './ui/LiquidGlassSheet.js';
 
 interface SpotifyManagerModalProps {
   isOpen: boolean;
@@ -50,7 +50,6 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
 
-  // In-app credentials configuration
   const [showConfig, setShowConfig] = useState(false);
   const [customClientId, setCustomClientId] = useState('');
   const [customClientSecret, setCustomClientSecret] = useState('');
@@ -80,11 +79,8 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
       const data = await res.json();
       if (res.ok) {
         setDevices(data.devices || []);
-      } else {
-        // If not connected or error, only show message if connected
-        if (spotifyStatus?.users?.[myIdentity]?.connected) {
-          setErrorMsg(data.error || 'Could not fetch Spotify devices');
-        }
+      } else if (spotifyStatus?.users?.[myIdentity]?.connected) {
+        setErrorMsg(data.error || 'Could not fetch Spotify devices');
       }
     } catch (e: any) {
       console.warn('Failed connecting to server for devices:', e);
@@ -100,10 +96,8 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
     }
   }, [isOpen, myIdentity]);
 
-  // Listen for popup callback message (per oauth-integration skill)
   useEffect(() => {
     const handleMessage = async (event: MessageEvent) => {
-      // Validate origin is from AI Studio preview or localhost
       const origin = event.origin;
       if (
         origin !== window.location.origin &&
@@ -214,7 +208,6 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
       const challenge = await generateCodeChallenge(verifier);
       const state = generateRandomString(32);
 
-      // Register PKCE with server
       await fetch('/api/spotify/pkce/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -236,7 +229,6 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
         challenge
       )}&state=${encodeURIComponent(state)}`;
 
-      // Skill: oauth-integration constraint -> open OAuth provider directly in popup!
       const authWindow = window.open(
         authUrl,
         'spotify_oauth_popup',
@@ -306,104 +298,82 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-neutral-950/90 backdrop-blur-md">
-      <div className="w-full max-w-lg bg-neutral-900 border border-neutral-800 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 text-neutral-100 max-h-[92vh] overflow-y-auto">
-        {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-neutral-800">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-400">
-              <Music2 className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base sm:text-lg font-bold text-white">Spotify In-Web Control</h2>
-              <p className="text-[11px] text-neutral-400">
-                Official Web API &amp; Spotify Connect Dual Sync
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setShowConfig(!showConfig)}
-              className="p-1.5 text-neutral-400 hover:text-white rounded-xl hover:bg-neutral-800 transition"
-              title="Spotify Developer Settings"
-            >
-              <Settings2 className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 text-neutral-400 hover:text-white rounded-xl hover:bg-neutral-800 transition"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Notices */}
+    <LiquidGlassSheet
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Spotify Connect"
+      subtitle="Dual Web API synchronization"
+      variant="sheet"
+      headerActions={
+        <button
+          type="button"
+          onClick={() => setShowConfig(!showConfig)}
+          aria-label="Spotify developer settings"
+          className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full liquid-glass-inner glass-press flex items-center justify-center text-white/70 hover:text-white/95 cursor-pointer"
+        >
+          <Settings2 className="w-4 h-4 stroke-[1.75]" />
+        </button>
+      }
+    >
+      <div className="space-y-4 pb-2">
         {errorMsg && (
-          <div className="p-3 bg-rose-950/60 border border-rose-800/60 rounded-xl text-xs text-rose-300 flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+          <div className="p-3.5 rounded-[18px] bg-rose-500/15 text-[12px] text-rose-200 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
           </div>
         )}
 
         {successNotice && (
-          <div className="p-3 bg-emerald-950/60 border border-emerald-800/60 rounded-xl text-xs text-emerald-300 flex items-start gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+          <div className="liquid-glass-inner p-3.5 rounded-[18px] text-[12px] text-white/90 flex items-start gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--accent)' }} />
             <span>{successNotice}</span>
           </div>
         )}
 
-        {/* Developer Credentials Configuration Panel */}
         {showConfig && (
-          <form
-            onSubmit={handleSaveConfig}
-            className="p-4 bg-neutral-950 rounded-2xl border border-neutral-800 space-y-3"
-          >
+          <form onSubmit={handleSaveConfig} className="liquid-glass-inner p-4 rounded-[22px] space-y-3">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-bold text-white">
-                <KeyRound className="w-4 h-4 text-emerald-400" />
+              <div className="flex items-center gap-2 text-[12px] font-medium text-white/92">
+                <KeyRound className="w-4 h-4" style={{ color: 'var(--accent)' }} />
                 <span>Spotify Developer Settings</span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowConfig(false)}
-                className="text-xs text-neutral-400 hover:text-white"
+                className="text-[12px] text-white/55 hover:text-white/92 cursor-pointer"
               >
                 Hide
               </button>
             </div>
 
-            <p className="text-[11px] text-neutral-400 leading-relaxed">
-              To connect Spotify in-web, create a free app in your{' '}
+            <p className="text-[12px] text-white/58 leading-relaxed">
+              Create an app in the{' '}
               <a
                 href="https://developer.spotify.com/dashboard"
                 target="_blank"
                 rel="noreferrer"
-                className="text-emerald-400 underline hover:text-emerald-300"
+                className="underline"
+                style={{ color: 'var(--accent)' }}
               >
                 Spotify Developer Dashboard
               </a>{' '}
-              and add the exact Redirect URI below.
+              and add this Redirect URI.
             </p>
 
             <div>
-              <label className="block text-[10px] font-semibold text-neutral-400 uppercase tracking-wide mb-1">
-                Redirect URI (Add to Spotify Dashboard)
-              </label>
-              <div className="flex items-center gap-1.5 p-2 bg-neutral-900 border border-neutral-800 rounded-xl">
-                <code className="text-[11px] text-emerald-300 flex-1 truncate select-all">
+              <label className="type-micro block mb-1.5">Redirect URI</label>
+              <div className="flex items-center gap-2 p-2.5 bg-black/30 rounded-[16px]">
+                <code className="text-[11px] flex-1 truncate select-all" style={{ color: 'var(--accent)' }}>
                   {redirectUri}
                 </code>
                 <button
                   type="button"
                   onClick={handleCopyRedirect}
-                  className="px-2.5 py-1 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 rounded-lg text-xs font-semibold flex items-center gap-1 transition"
+                  className="liquid-glass-inner glass-press px-3 py-1.5 rounded-full text-[11px] font-medium text-white/88 flex items-center gap-1 cursor-pointer"
                 >
                   {copiedRedirect ? (
                     <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
                       <span>Copied</span>
                     </>
                   ) : (
@@ -417,81 +387,77 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-[10px] font-semibold text-neutral-400 uppercase tracking-wide mb-1">
-                Spotify Client ID
-              </label>
+              <label className="type-micro block mb-1.5">Spotify Client ID</label>
               <input
                 type="text"
                 value={customClientId}
                 onChange={(e) => setCustomClientId(e.target.value)}
                 placeholder="e.g. 7d8f9a0c1b2e3d4f5a6b..."
-                className="w-full px-3 py-2 bg-neutral-900 border border-neutral-800 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full px-3.5 py-2.5 bg-black/30 rounded-[14px] text-[12px] text-white/94 placeholder:text-white/38"
               />
             </div>
 
             <div>
-              <label className="block text-[10px] font-semibold text-neutral-400 uppercase tracking-wide mb-1">
-                Client Secret (Optional, for auto-refresh)
-              </label>
+              <label className="type-micro block mb-1.5">Client Secret (Optional)</label>
               <input
                 type="password"
                 value={customClientSecret}
                 onChange={(e) => setCustomClientSecret(e.target.value)}
                 placeholder="Optional client secret"
-                className="w-full px-3 py-2 bg-neutral-900 border border-neutral-800 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full px-3.5 py-2.5 bg-black/30 rounded-[14px] text-[12px] text-white/94 placeholder:text-white/38"
               />
             </div>
 
             <button
               type="submit"
               disabled={savingConfig || !customClientId.trim()}
-              className="w-full py-2 px-3 bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-bold text-xs rounded-xl shadow transition disabled:opacity-40"
+              className="glass-press w-full py-2.5 px-4 rounded-full font-medium text-[12px] disabled:opacity-40 cursor-pointer"
+              style={{
+                background: 'var(--accent)',
+                color: 'var(--accent-ink)',
+              }}
             >
               {savingConfig ? 'Saving...' : 'Save Spotify Credentials'}
             </button>
           </form>
         )}
 
-        {/* Dual Accounts Status Card */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {/* My Account */}
-          <div className="bg-neutral-950/70 p-3.5 rounded-2xl border border-neutral-800 space-y-2">
+        {/* Dual Accounts Status */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="liquid-glass-inner p-4 rounded-[22px] space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider">
-                {myIdentity} (You)
-              </span>
+              <span className="type-micro">{myIdentity} (You)</span>
               {isConnected ? (
-                <span className="flex items-center gap-1 text-[11px] font-medium text-emerald-400">
+                <span className="flex items-center gap-1 text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
                   <CheckCircle2 className="w-3.5 h-3.5" /> Connected
                 </span>
               ) : (
-                <span className="text-[11px] text-neutral-500">Disconnected</span>
+                <span className="text-[11px] text-white/44">Disconnected</span>
               )}
             </div>
 
             {isConnected ? (
               <div className="space-y-1">
-                <div className="text-xs font-bold text-white truncate">{myUserData?.displayName}</div>
-                <div className="text-[10px] text-emerald-400/90 font-medium">
+                <div className="text-[13px] font-medium text-white/94 truncate">{myUserData?.displayName}</div>
+                <div className="text-[11px]" style={{ color: 'var(--accent)' }}>
                   {myUserData?.isPremium ? 'Spotify Premium' : 'Free Account'}
                 </div>
                 {myUserData?.deviceName && (
-                  <div className="text-[10px] text-neutral-400 truncate">
-                    Target: {myUserData.deviceName}
-                  </div>
+                  <div className="text-[11px] text-white/52 truncate">Target: {myUserData.deviceName}</div>
                 )}
-                <div className="flex items-center gap-2 pt-1">
+                <div className="flex items-center gap-3 pt-1">
                   <button
                     type="button"
                     onClick={handleStartOAuth}
-                    className="text-[10px] text-emerald-400 underline hover:text-emerald-300"
+                    className="text-[11px] underline cursor-pointer"
+                    style={{ color: 'var(--accent)' }}
                   >
                     Re-login
                   </button>
                   <button
                     type="button"
                     onClick={handleDisconnect}
-                    className="text-[10px] text-rose-400 hover:text-rose-300 flex items-center gap-0.5"
+                    className="text-[11px] text-rose-300 hover:text-rose-200 flex items-center gap-1 cursor-pointer"
                   >
                     <LogOut className="w-3 h-3" /> Disconnect
                   </button>
@@ -502,46 +468,45 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
                 type="button"
                 onClick={handleStartOAuth}
                 disabled={isConnecting}
-                className="w-full mt-1 py-2 px-3 bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-bold text-[11px] rounded-xl transition flex items-center justify-center gap-1.5"
+                className="glass-press w-full mt-1 py-2.5 px-4 rounded-full font-medium text-[12px] flex items-center justify-center gap-1.5 cursor-pointer"
+                style={{
+                  background: 'var(--accent)',
+                  color: 'var(--accent-ink)',
+                }}
               >
                 <span>{isConnecting ? 'Opening Spotify...' : 'Connect in Web'}</span>
-                <ExternalLink className="w-3 h-3" />
+                <ExternalLink className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
 
-          {/* Partner Account */}
-          <div className="bg-neutral-950/70 p-3.5 rounded-2xl border border-neutral-800 space-y-2">
+          <div className="liquid-glass-inner p-4 rounded-[22px] space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider">
-                {partnerIdentity} (Partner)
-              </span>
+              <span className="type-micro">{partnerIdentity} (Partner)</span>
               {partnerUserData?.connected ? (
-                <span className="flex items-center gap-1 text-[11px] font-medium text-emerald-400">
+                <span className="flex items-center gap-1 text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
                   <CheckCircle2 className="w-3.5 h-3.5" /> Connected
                 </span>
               ) : (
-                <span className="text-[11px] text-neutral-500">Awaiting login</span>
+                <span className="text-[11px] text-white/44">Awaiting login</span>
               )}
             </div>
 
             {partnerUserData?.connected ? (
               <div className="space-y-1">
-                <div className="text-xs font-bold text-white truncate">
+                <div className="text-[13px] font-medium text-white/94 truncate">
                   {partnerUserData.displayName}
                 </div>
-                <div className="text-[10px] text-emerald-400/90 font-medium">
+                <div className="text-[11px]" style={{ color: 'var(--accent)' }}>
                   {partnerUserData.isPremium ? 'Spotify Premium' : 'Free Account'}
                 </div>
                 {partnerUserData.deviceName && (
-                  <div className="text-[10px] text-neutral-400 truncate">
-                    Target: {partnerUserData.deviceName}
-                  </div>
+                  <div className="text-[11px] text-white/52 truncate">Target: {partnerUserData.deviceName}</div>
                 )}
               </div>
             ) : (
-              <p className="text-[11px] text-neutral-400 leading-tight">
-                Have your partner open the link on her phone and tap &ldquo;Connect in Web&rdquo;.
+              <p className="text-[12px] text-white/52 leading-relaxed">
+                Have your partner open the link on their phone and tap &ldquo;Connect in Web&rdquo;.
               </p>
             )}
           </div>
@@ -549,88 +514,87 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
 
         {/* Target Device Picker */}
         {isConnected && (
-          <div className="bg-neutral-950/70 p-3.5 rounded-2xl border border-neutral-800 space-y-2.5">
+          <div className="liquid-glass-inner p-4 rounded-[22px] space-y-3">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-                <Radio className="w-3.5 h-3.5 text-emerald-400" />
+              <div className="flex items-center gap-1.5 text-[12px] font-medium text-white/92">
+                <Radio className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
                 <span>Your Active Playback Device</span>
               </div>
               <button
                 type="button"
                 onClick={fetchDevices}
                 disabled={loadingDevices}
-                className="flex items-center gap-1 text-[11px] text-emerald-400 hover:text-emerald-300 disabled:opacity-50"
+                className="flex items-center gap-1 text-[11px] disabled:opacity-50 cursor-pointer"
+                style={{ color: 'var(--accent)' }}
               >
                 <RefreshCw className={`w-3 h-3 ${loadingDevices ? 'animate-spin' : ''}`} />
-                <span>Refresh Devices</span>
+                <span>Refresh</span>
               </button>
             </div>
 
             {devices.length === 0 ? (
-              <div className="p-2.5 bg-neutral-900 rounded-xl text-[11px] text-neutral-400 space-y-1">
-                <p className="font-semibold text-neutral-300">No active Spotify device found</p>
-                <p>
-                  Open the Spotify app on your phone (Android or iPhone), play any song for 1 second, then tap &ldquo;Refresh Devices&rdquo; above.
-                </p>
+              <div className="p-3 bg-black/25 rounded-[16px] text-[12px] text-white/58 space-y-1">
+                <p className="font-medium text-white/82">No active Spotify device found</p>
+                <p>Open Spotify on your phone, play any song for 1 second, then tap Refresh.</p>
               </div>
             ) : (
-              <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                {devices.map((dev) => (
-                  <button
-                    key={dev.id}
-                    type="button"
-                    onClick={() => handleSelectDevice(dev.id, dev.name)}
-                    className={`w-full flex items-center justify-between p-2 rounded-xl border text-left transition ${
-                      myUserData?.deviceId === dev.id
-                        ? 'border-emerald-500/80 bg-emerald-950/40 text-emerald-200'
-                        : 'border-neutral-800 bg-neutral-900/60 text-neutral-300 hover:bg-neutral-800'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      {dev.type === 'Smartphone' ? (
-                        <Smartphone className="w-4 h-4 text-emerald-400" />
-                      ) : (
-                        <Laptop className="w-4 h-4 text-neutral-400" />
-                      )}
-                      <div>
-                        <div className="text-xs font-semibold">{dev.name}</div>
-                        <div className="text-[10px] text-neutral-400 capitalize">{dev.type}</div>
+              <div className="space-y-1.5 max-h-36 overflow-y-auto thin-scroll">
+                {devices.map((dev) => {
+                  const selected = myUserData?.deviceId === dev.id;
+                  return (
+                    <button
+                      key={dev.id}
+                      type="button"
+                      onClick={() => handleSelectDevice(dev.id, dev.name)}
+                      className="glass-press w-full flex items-center justify-between p-2.5 rounded-[16px] text-left transition cursor-pointer"
+                      style={{
+                        backgroundColor: selected ? 'var(--accent-soft)' : 'rgba(255, 255, 255, 0.04)',
+                      }}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        {dev.type === 'Smartphone' ? (
+                          <Smartphone className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                        ) : (
+                          <Laptop className="w-4 h-4 text-white/54" />
+                        )}
+                        <div>
+                          <div className="text-[12px] font-medium text-white/92">{dev.name}</div>
+                          <div className="text-[11px] text-white/48 capitalize">{dev.type}</div>
+                        </div>
                       </div>
-                    </div>
-                    {myUserData?.deviceId === dev.id && (
-                      <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">
-                        Selected
-                      </span>
-                    )}
-                  </button>
-                ))}
+                      {selected && (
+                        <span className="text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
+                          Selected
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
         )}
 
-        {/* Track Search & Direct Broadcast */}
+        {/* Track Search */}
         {isConnected && (
-          <div className="space-y-2.5">
-            <form onSubmit={handleSearch} className="space-y-1.5">
-              <label className="block text-[11px] font-semibold text-neutral-400 uppercase tracking-wide">
-                Search Spotify &amp; Play Synchronized
-              </label>
+          <div className="space-y-3">
+            <form onSubmit={handleSearch} className="space-y-2">
+              <label className="type-micro block">Search Spotify &amp; Play Synchronized</label>
               <div className="flex gap-2">
                 <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-4 h-4 text-white/42 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search song title or artist..."
-                    className="w-full pl-9 pr-3 py-2 bg-neutral-950 border border-neutral-800 rounded-xl text-xs text-white placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="liquid-glass-inner w-full pl-10 pr-3.5 py-2.5 min-h-[42px] rounded-full text-[13px] text-white/94 placeholder:text-white/40"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={isSearching || !searchQuery.trim()}
-                  className="px-3.5 py-2 bg-neutral-800 hover:bg-neutral-700 text-white rounded-xl text-xs font-semibold transition disabled:opacity-40"
+                  className="liquid-glass-inner glass-press px-4 py-2 rounded-full text-[12px] font-medium text-white/90 disabled:opacity-40 cursor-pointer"
                 >
                   {isSearching ? '...' : 'Search'}
                 </button>
@@ -638,27 +602,28 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
             </form>
 
             {searchResults.length > 0 && (
-              <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+              <div className="max-h-48 overflow-y-auto thin-scroll space-y-1.5 pr-1">
                 {searchResults.map((track) => (
                   <div
                     key={track.id}
-                    className="flex items-center justify-between gap-3 p-2 rounded-xl bg-neutral-950/70 border border-neutral-800 hover:border-emerald-500/50 transition"
+                    className="liquid-glass-inner flex items-center justify-between gap-3 p-2.5 rounded-[18px]"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      {track.album?.images?.[2]?.url ? (
+                      {track.album?.images?.[2]?.url && track.album.images[2].url.trim() !== '' ? (
                         <img
                           src={track.album.images[2].url}
                           alt=""
-                          className="w-9 h-9 rounded-lg object-cover shrink-0"
+                          referrerPolicy="no-referrer"
+                          className="w-9 h-9 rounded-[10px] object-cover shrink-0"
                         />
                       ) : (
-                        <div className="w-9 h-9 rounded-lg bg-neutral-800 flex items-center justify-center shrink-0">
-                          <Music2 className="w-4 h-4 text-neutral-500" />
+                        <div className="w-9 h-9 rounded-[10px] bg-white/[0.06] flex items-center justify-center shrink-0">
+                          <Music2 className="w-4 h-4 text-white/45" />
                         </div>
                       )}
                       <div className="min-w-0">
-                        <div className="text-xs font-bold text-white truncate">{track.name}</div>
-                        <div className="text-[10px] text-neutral-400 truncate">
+                        <div className="text-[13px] font-medium text-white/94 truncate">{track.name}</div>
+                        <div className="text-[11px] text-white/52 truncate">
                           {track.artists.map((a: any) => a.name).join(', ')}
                         </div>
                       </div>
@@ -678,7 +643,11 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
                         });
                         onClose();
                       }}
-                      className="px-2.5 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-neutral-950 font-bold text-[11px] rounded-lg flex items-center gap-1 shrink-0 transition"
+                      className="glass-press px-3 py-1.5 rounded-full font-medium text-[11px] flex items-center gap-1 shrink-0 cursor-pointer"
+                      style={{
+                        background: 'var(--accent)',
+                        color: 'var(--accent-ink)',
+                      }}
                     >
                       <Play className="w-3 h-3 fill-current" />
                       <span>Play Both</span>
@@ -690,20 +659,17 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
           </div>
         )}
 
-        {/* Footer Actions */}
-        <div className="pt-2 border-t border-neutral-800 flex flex-col gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              onSwitchToTestSource();
-              onClose();
-            }}
-            className="w-full py-2 px-3 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-[11px] font-medium text-neutral-300 transition text-center"
-          >
-            Switch back to Native Web Audio / High-Precision Test Tone
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            onSwitchToTestSource();
+            onClose();
+          }}
+          className="liquid-glass-inner glass-press w-full py-3 px-4 rounded-full text-[12px] font-medium text-white/70 hover:text-white/94 text-center cursor-pointer"
+        >
+          Switch back to Native Web Audio
+        </button>
       </div>
-    </div>
+    </LiquidGlassSheet>
   );
 };

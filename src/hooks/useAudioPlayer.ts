@@ -4,13 +4,15 @@
  */
 
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { SessionState, UserIdentity } from '../lib/session-state.js';
+import { SessionState } from '../lib/session-state.js';
 import {
   ClockSync,
   calculateTargetPosition,
   evaluateDriftAction,
   DriftEvaluation,
 } from '../lib/sync-clock.js';
+import { getOrCreateAudioContext } from '../lib/haptic-heartbeat.js';
+import { ROMANTIC_55_PLAYLIST } from '../lib/romantic-playlist.js';
 
 interface UseAudioPlayerProps {
   sessionState: SessionState;
@@ -50,9 +52,14 @@ export function useAudioPlayer({
     }
   }, []);
 
-  // Initialize Audio element
+  const currentTrackIdRef = useRef(sessionState.track.id);
+  currentTrackIdRef.current = sessionState.track.id;
+  const onControllerMutationRef = useRef(onControllerMutation);
+  onControllerMutationRef.current = onControllerMutation;
+
+  // Initialize persistent Audio element once
   useEffect(() => {
-    const audio = new Audio(sessionState.track.audioUrl || '/tracks/track-01.mp3');
+    const audio = new Audio();
     audio.preload = 'auto';
     audio.volume = volume;
     audioRef.current = audio;
@@ -62,18 +69,18 @@ export function useAudioPlayer({
     };
 
     const handleEnded = () => {
-      if (onControllerMutation) {
-        import('../lib/romantic-playlist.js').then(({ ROMANTIC_55_PLAYLIST }) => {
-          const currentIdx = ROMANTIC_55_PLAYLIST.findIndex((t) => t.id === sessionState.track.id);
-          const nextTrack =
-            currentIdx !== -1
-              ? ROMANTIC_55_PLAYLIST[(currentIdx + 1) % ROMANTIC_55_PLAYLIST.length]
-              : ROMANTIC_55_PLAYLIST[0];
-          onControllerMutation({
-            type: 'change_track',
-            track: nextTrack,
-            positionMs: 0,
-          });
+      const mutator = onControllerMutationRef.current;
+      if (mutator) {
+        const currentId = currentTrackIdRef.current;
+        const currentIdx = ROMANTIC_55_PLAYLIST.findIndex((t) => t.id === currentId);
+        const nextTrack =
+          currentIdx !== -1
+            ? ROMANTIC_55_PLAYLIST[(currentIdx + 1) % ROMANTIC_55_PLAYLIST.length]
+            : ROMANTIC_55_PLAYLIST[0];
+        mutator({
+          type: 'change_track',
+          track: nextTrack,
+          positionMs: 0,
         });
       }
     };
@@ -87,10 +94,12 @@ export function useAudioPlayer({
       audio.pause();
       audioRef.current = null;
     };
-  }, [sessionState.track.id, onControllerMutation]);
+  }, []);
 
   // Mobile audio unlocking helper for iOS Safari / Android Chrome
   const unlockAudio = useCallback(async () => {
+    // Prime Web Audio context synchronously within the user gesture
+    getOrCreateAudioContext();
     if (!audioRef.current) return;
     try {
       await audioRef.current.play();
@@ -246,25 +255,21 @@ export function useAudioPlayer({
           onControllerMutation({ type: 'seek', positionMs: newPos });
         });
         navigator.mediaSession.setActionHandler('previoustrack', () => {
-          import('../lib/romantic-playlist.js').then(({ ROMANTIC_55_PLAYLIST }) => {
-            const currentIdx = ROMANTIC_55_PLAYLIST.findIndex((t) => t.id === sessionState.track.id);
-            const prevIdx = currentIdx <= 0 ? ROMANTIC_55_PLAYLIST.length - 1 : currentIdx - 1;
-            onControllerMutation({
-              type: 'change_track',
-              track: ROMANTIC_55_PLAYLIST[prevIdx],
-              positionMs: 0,
-            });
+          const currentIdx = ROMANTIC_55_PLAYLIST.findIndex((t) => t.id === sessionState.track.id);
+          const prevIdx = currentIdx <= 0 ? ROMANTIC_55_PLAYLIST.length - 1 : currentIdx - 1;
+          onControllerMutation({
+            type: 'change_track',
+            track: ROMANTIC_55_PLAYLIST[prevIdx],
+            positionMs: 0,
           });
         });
         navigator.mediaSession.setActionHandler('nexttrack', () => {
-          import('../lib/romantic-playlist.js').then(({ ROMANTIC_55_PLAYLIST }) => {
-            const currentIdx = ROMANTIC_55_PLAYLIST.findIndex((t) => t.id === sessionState.track.id);
-            const nextIdx = currentIdx === -1 ? 0 : (currentIdx + 1) % ROMANTIC_55_PLAYLIST.length;
-            onControllerMutation({
-              type: 'change_track',
-              track: ROMANTIC_55_PLAYLIST[nextIdx],
-              positionMs: 0,
-            });
+          const currentIdx = ROMANTIC_55_PLAYLIST.findIndex((t) => t.id === sessionState.track.id);
+          const nextIdx = currentIdx === -1 ? 0 : (currentIdx + 1) % ROMANTIC_55_PLAYLIST.length;
+          onControllerMutation({
+            type: 'change_track',
+            track: ROMANTIC_55_PLAYLIST[nextIdx],
+            positionMs: 0,
           });
         });
       }
