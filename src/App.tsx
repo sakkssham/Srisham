@@ -3,7 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { UserIdentity, TrackMetadata } from './lib/session-state.js';
 import { useSyncConnection } from './hooks/useSyncConnection.js';
 import { useAudioPlayer } from './hooks/useAudioPlayer.js';
@@ -16,11 +18,48 @@ import { AppTheme, VisualizerStyle, AudioEqPreset } from './components/Customiza
 import { LiquidGlassMood } from './lib/mood-theme.js';
 import { apiJson, clearInMemorySessionToken } from './lib/api-client.js';
 import { getCanonicalTrackKey } from './lib/playlist-nav.js';
+import {
+  auth,
+  db,
+  googleAuthProvider,
+  handleFirestoreError,
+  OperationType,
+} from './lib/firebase.js';
+import {
+  clearRoomNotes,
+  clearRoomStrokes,
+  connectRoomSyncBridge,
+  deleteRoomNote,
+  deleteRoomStroke,
+  ensureUserProfile,
+  generateFirestoreSafeId,
+  getPermanentRoom,
+  listMySavedRooms,
+  PermanentRoomDoc,
+  resolveMemberSlot,
+  saveRoomNote,
+  saveRoomStroke,
+  setUserActiveRoom,
+  updatePermanentRoomSettings,
+} from './lib/firestore-rooms.js';
+import type { DrawingStroke } from './lib/drawing-types.js';
+import { countWords, type SharedNote } from './lib/shared-notes.js';
 
 export default function App() {
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [savedRooms, setSavedRooms] = useState<PermanentRoomDoc[]>([]);
+  const [loadingSavedRooms, setLoadingSavedRooms] = useState<boolean>(false);
+  const [permanentRoom, setPermanentRoom] = useState<PermanentRoomDoc | null>(null);
+
   const [roomSession, setRoomSession] = useState<RoomSessionInfo | null>(null);
   const [bootstrapping, setBootstrapping] = useState<boolean>(true);
   const [swWaitingWorker, setSwWaitingWorker] = useState<ServiceWorker | null>(null);
+
+  // Permanent Firestore-backed notes & canvas strokes
+  const [cloudNotes, setCloudNotes] = useState<SharedNote[] | null>(null);
+  const [cloudStrokes, setCloudStrokes] = useState<DrawingStroke[] | null>(null);
+  const rehydratingRef = useRef<boolean>(false);
 
   const [delayTrimMs, setDelayTrimMs] = useState<number>(() => {
     const saved = localStorage.getItem('synctwo_delay_trim');
@@ -71,37 +110,117 @@ export default function App() {
     }
   }, []);
 
-  // Bootstrap existing authenticated session from HttpOnly cookie via /api/rooms/me
+  // Listen for Firebase Auth state
   useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+    });
+    return unsub;
+  }, []);
+
+  const refreshSavedRooms = useCallback(async (uid: string) => {
+    setLoadingSavedRooms(true);
+    try {
+      const rooms = await listMySavedRooms(uid);
+      setSavedRooms(rooms);
+      return rooms;
+    } catch {
+      setSavedRooms([]);
+      return [];
+    } finally {
+      setLoadingSavedRooms(false);
+    }
+  }, []);
+
+  const enterPermanentRoom = useCallback(
+    async (user: User, room: PermanentRoomDoc, preferredSlot?: UserIdentity) => {
+      const slot = preferredSlot || room.mySlot || resolveMemberSlot(room, user.uid);
+      const bridge = await connectRoomSyncBridge({
+        roomId: room.roomId,
+        roomCode: room.roomCode,
+        slot,
+        listenerNames: room.listenerNames,
+        spotifyEnabled: room.spotifyEnabled,
+      });
+
+      if (!bridge.ok) {
+        throw new Error(bridge.error || 'Could not connect live sync server.');
+      }
+
+      await setUserActiveRoom(user.uid, {
+        roomId: room.roomId,
+        roomCode: room.roomCode,
+        slot,
+      }).catch(() => {});
+
+      setPermanentRoom({ ...room, mySlot: slot });
+      setRoomSession({
+        roomId: room.roomId,
+        slot,
+        deviceId: bridge.deviceId,
+        spotifyEnabled: room.spotifyEnabled,
+        listenerNames: room.listenerNames,
+        roomCode: room.roomCode,
+      });
+    },
+    []
+  );
+
+  // Automatic launch rejoin: restores permanent Firestore room without ever asking to rewrite Room ID
+  useEffect(() => {
+    if (!authReady) return;
     let cancelled = false;
+
     const params = new URLSearchParams(window.location.search);
-    // If the user arrived via a fresh ?invite= link, let SetupModal exchange it directly
     if (params.get('invite')) {
       setBootstrapping(false);
       return;
     }
 
-    apiJson<RoomSessionInfo>('/api/rooms/me')
-      .then(({ ok, data }) => {
-        if (cancelled) return;
-        if (ok && data && data.roomId && data.slot) {
-          setRoomSession({
-            roomId: data.roomId,
-            slot: data.slot,
-            deviceId: data.deviceId,
-            spotifyEnabled: data.spotifyEnabled !== false,
-            listenerNames: data.listenerNames,
-          });
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setBootstrapping(false);
-      });
+    const bootstrap = async () => {
+      if (!firebaseUser) {
+        setSavedRooms([]);
+        setPermanentRoom(null);
+        setRoomSession(null);
+        setBootstrapping(false);
+        return;
+      }
 
+      setBootstrapping(true);
+      try {
+        const [profile, myRooms] = await Promise.all([
+          ensureUserProfile(firebaseUser),
+          refreshSavedRooms(firebaseUser.uid),
+        ]);
+        if (cancelled) return;
+
+        if (profile.activeRoomId) {
+          const matched =
+            myRooms.find((r) => r.roomId === profile.activeRoomId) ||
+            (await getPermanentRoom(profile.activeRoomId).catch(() => null));
+          if (cancelled) return;
+
+          if (matched) {
+            const slot =
+              profile.activeSlot === 'SAKSHAM' || profile.activeSlot === 'HER'
+                ? profile.activeSlot
+                : resolveMemberSlot(matched, firebaseUser.uid);
+            await enterPermanentRoom(firebaseUser, matched, slot);
+          }
+        }
+      } catch (err) {
+        console.warn('Auto-rejoin bootstrap note:', err);
+      } finally {
+        if (!cancelled) setBootstrapping(false);
+      }
+    };
+
+    void bootstrap();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authReady, firebaseUser, refreshSavedRooms, enterPermanentRoom]);
 
   // Register versioned PWA service worker with non-intrusive update prompt
   useEffect(() => {
@@ -155,6 +274,26 @@ export default function App() {
     }
   }, []);
 
+  const handleSignInGoogle = useCallback(async () => {
+    await signInWithPopup(auth, googleAuthProvider);
+  }, []);
+
+  const handleSignOutGoogle = useCallback(async () => {
+    clearInMemorySessionToken();
+    setRoomSession(null);
+    setPermanentRoom(null);
+    setSavedRooms([]);
+    await signOut(auth);
+  }, []);
+
+  const handleRejoinSavedRoom = useCallback(
+    async (room: PermanentRoomDoc) => {
+      if (!firebaseUser) return;
+      await enterPermanentRoom(firebaseUser, room);
+    },
+    [firebaseUser, enterPermanentRoom]
+  );
+
   const handleMoodChange = (newMood: LiquidGlassMood) => {
     setGlassMood(newMood);
     localStorage.setItem('synctwo_glass_mood', newMood);
@@ -200,19 +339,145 @@ export default function App() {
     localStorage.setItem('synctwo_delay_trim', val.toString());
   }, []);
 
-  const handleSetupComplete = useCallback((session: RoomSessionInfo) => {
-    setRoomSession(session);
-  }, []);
+  const handleSetupComplete = useCallback(
+    (session: RoomSessionInfo, roomDoc?: PermanentRoomDoc) => {
+      if (roomDoc) {
+        setPermanentRoom(roomDoc);
+      }
+      setRoomSession(session);
+      if (firebaseUser) {
+        void refreshSavedRooms(firebaseUser.uid);
+      }
+    },
+    [firebaseUser, refreshSavedRooms]
+  );
 
   const handleResetSession = useCallback(() => {
     clearInMemorySessionToken();
     setRoomSession(null);
+    setPermanentRoom(null);
+    setCloudNotes(null);
+    setCloudStrokes(null);
     setShowSettingsModal(false);
     setShowSpotifyModal(false);
-  }, []);
+    if (firebaseUser) {
+      void refreshSavedRooms(firebaseUser.uid);
+    }
+  }, [firebaseUser, refreshSavedRooms]);
+
+  // Silent auto-heal if Cloud Run container restarts while the user is in a permanent room
+  const handleSessionRevoked = useCallback(() => {
+    if (firebaseUser && permanentRoom && roomSession && !rehydratingRef.current) {
+      rehydratingRef.current = true;
+      connectRoomSyncBridge({
+        roomId: permanentRoom.roomId,
+        roomCode: permanentRoom.roomCode,
+        slot: roomSession.slot,
+        listenerNames: permanentRoom.listenerNames,
+        spotifyEnabled: permanentRoom.spotifyEnabled,
+      })
+        .then((bridge) => {
+          if (bridge.ok) {
+            setRoomSession((prev) =>
+              prev ? { ...prev, deviceId: bridge.deviceId } : prev
+            );
+          } else {
+            handleResetSession();
+          }
+        })
+        .catch(() => handleResetSession())
+        .finally(() => {
+          window.setTimeout(() => {
+            rehydratingRef.current = false;
+          }, 2500);
+        });
+      return;
+    }
+    handleResetSession();
+  }, [firebaseUser, permanentRoom, roomSession, handleResetSession]);
 
   const identity = roomSession?.slot ?? null;
   const roomId = roomSession?.roomId ?? null;
+  const firebaseUid = firebaseUser?.uid ?? null;
+
+  // Real-time permanent Firestore sync for Notes & Canvas Strokes
+  useEffect(() => {
+    if (!roomId || !firebaseUid) {
+      setCloudNotes(null);
+      setCloudStrokes(null);
+      return;
+    }
+
+    const notesPath = `rooms/${roomId}/notes`;
+    const notesQ = query(
+      collection(db, 'rooms', roomId, 'notes'),
+      orderBy('clientTimestamp', 'asc'),
+      limit(120)
+    );
+    const unsubNotes = onSnapshot(
+      notesQ,
+      (snap) => {
+        const items: SharedNote[] = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          const text = String(d.text || '');
+          const trackTitleRaw = d.trackTitle ? String(d.trackTitle) : '';
+          let dedicatedTrack: SharedNote['dedicatedTrack'];
+          if (trackTitleRaw) {
+            const parts = trackTitleRaw.split(' — ');
+            dedicatedTrack = {
+              id: `note-track-${docSnap.id}`,
+              title: parts[0] || trackTitleRaw,
+              artist: parts[1] || '',
+            };
+          }
+          return {
+            id: String(d.id || docSnap.id),
+            author: d.author === 'HER' ? 'HER' : 'SAKSHAM',
+            text,
+            wordCount: countWords(text),
+            createdAt: Number(d.clientTimestamp || Date.now()),
+            ...(dedicatedTrack ? { dedicatedTrack } : {}),
+          };
+        });
+        setCloudNotes(items);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, notesPath);
+      }
+    );
+
+    const strokesPath = `rooms/${roomId}/strokes`;
+    const strokesQ = query(
+      collection(db, 'rooms', roomId, 'strokes'),
+      orderBy('clientTimestamp', 'asc'),
+      limit(250)
+    );
+    const unsubStrokes = onSnapshot(
+      strokesQ,
+      (snap) => {
+        const items: DrawingStroke[] = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: String(d.id || docSnap.id),
+            author: d.author === 'HER' ? 'HER' : 'SAKSHAM',
+            color: String(d.color || '#ffffff'),
+            width: Number(d.width || 4),
+            points: Array.isArray(d.points) ? d.points : [],
+            timestamp: Number(d.clientTimestamp || Date.now()),
+          };
+        });
+        setCloudStrokes(items);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, strokesPath);
+      }
+    );
+
+    return () => {
+      unsubNotes();
+      unsubStrokes();
+    };
+  }, [roomId, firebaseUid]);
 
   const {
     connectionState,
@@ -229,7 +494,7 @@ export default function App() {
     rtt,
     offset,
     clockSync,
-    drawingStrokes,
+    drawingStrokes: wsDrawingStrokes,
     partnerActiveStroke,
     partnerCursor,
     incomingHeart,
@@ -251,7 +516,7 @@ export default function App() {
     listenerNames,
     sendUpdateListenerNames,
     sendResetListenerNames,
-    sharedNotes,
+    sharedNotes: wsSharedNotes,
     sendSharedNote,
     deleteSharedNote,
     clearSharedNotes,
@@ -259,7 +524,102 @@ export default function App() {
     likesVersion,
     voiceNotesVersion,
     lastVoiceNoteEvent,
-  } = useSyncConnection(roomId, identity, handleResetSession);
+  } = useSyncConnection(roomId, identity, handleSessionRevoked);
+
+  const effectiveSharedNotes = cloudNotes ?? wsSharedNotes;
+  const effectiveDrawingStrokes = cloudStrokes ?? wsDrawingStrokes;
+
+  // Dual-write permanent wrappers (Firestore permanent + Express live broadcast)
+  const handleSendSharedNote = useCallback(
+    (text: string, dedicateToCurrentTrack: boolean) => {
+      sendSharedNote(text, dedicateToCurrentTrack);
+      if (roomId && firebaseUid && identity) {
+        const trimmed = text.trim();
+        const note: SharedNote = {
+          id: generateFirestoreSafeId('note'),
+          author: identity,
+          text: trimmed,
+          wordCount: countWords(trimmed),
+          createdAt: Date.now(),
+          ...(dedicateToCurrentTrack && sessionState.track
+            ? {
+                dedicatedTrack: {
+                  id: sessionState.track.id,
+                  title: sessionState.track.title,
+                  artist: sessionState.track.artist,
+                },
+              }
+            : {}),
+        };
+        void saveRoomNote(roomId, firebaseUid, note).catch(() => {});
+      }
+    },
+    [sendSharedNote, roomId, firebaseUid, identity, sessionState.track]
+  );
+
+  const handleDeleteSharedNote = useCallback(
+    (noteId: string) => {
+      deleteSharedNote(noteId);
+      if (roomId && firebaseUid) {
+        void deleteRoomNote(roomId, noteId).catch(() => {});
+      }
+    },
+    [deleteSharedNote, roomId, firebaseUid]
+  );
+
+  const handleClearSharedNotes = useCallback(() => {
+    clearSharedNotes();
+    if (roomId && firebaseUid) {
+      void clearRoomNotes(roomId).catch(() => {});
+    }
+  }, [clearSharedNotes, roomId, firebaseUid]);
+
+  const handleSendDrawingStroke = useCallback(
+    (stroke: DrawingStroke) => {
+      sendDrawingStroke(stroke);
+      if (roomId && firebaseUid) {
+        void saveRoomStroke(roomId, firebaseUid, stroke).catch(() => {});
+      }
+    },
+    [sendDrawingStroke, roomId, firebaseUid]
+  );
+
+  const handleDrawingUndo = useCallback(() => {
+    sendDrawingUndo();
+    if (roomId && firebaseUid && identity && cloudStrokes) {
+      const myLastStroke = [...cloudStrokes].reverse().find((s) => s.author === identity);
+      if (myLastStroke) {
+        void deleteRoomStroke(roomId, myLastStroke.id).catch(() => {});
+      }
+    }
+  }, [sendDrawingUndo, roomId, firebaseUid, identity, cloudStrokes]);
+
+  const handleDrawingClear = useCallback(() => {
+    sendDrawingClear();
+    if (roomId && firebaseUid) {
+      void clearRoomStrokes(roomId).catch(() => {});
+    }
+  }, [sendDrawingClear, roomId, firebaseUid]);
+
+  const handleUpdateListenerNames = useCallback(
+    (names: { SAKSHAM: string; HER: string }) => {
+      sendUpdateListenerNames(names);
+      if (roomId && firebaseUid) {
+        void updatePermanentRoomSettings(roomId, { listenerNames: names }).catch(() => {});
+        setPermanentRoom((prev) => (prev ? { ...prev, listenerNames: names } : prev));
+      }
+    },
+    [sendUpdateListenerNames, roomId, firebaseUid]
+  );
+
+  const handleResetListenerNames = useCallback(() => {
+    sendResetListenerNames();
+    const defaults = { SAKSHAM: 'Him', HER: 'Her' };
+    if (roomId && firebaseUid) {
+      void updatePermanentRoomSettings(roomId, { listenerNames: defaults }).catch(() => {});
+      setPermanentRoom((prev) => (prev ? { ...prev, listenerNames: defaults } : prev));
+    }
+  }, [sendResetListenerNames, roomId, firebaseUid]);
 
   const {
     addedTracks,
@@ -280,12 +640,33 @@ export default function App() {
   } = useRoomMediaData({
     roomId,
     myIdentity: identity,
+    firebaseUid,
     libraryVersion,
     likesVersion,
     voiceNotesVersion,
   });
 
-  const isController = sessionState.controller === identity;
+  // Enrich cloud voice notes with their Firestore cover thumbnail locally (keeps WS messages tiny)
+  const enrichedSessionState = useMemo(() => {
+    const t = sessionState.track;
+    if (t.sourceType !== 'voice' || t.albumArtUrl) return sessionState;
+    const match = voiceNotes.find(
+      (vn) =>
+        vn.trackKey === t.trackKey ||
+        vn.trackKey === t.id ||
+        (t.voiceNoteId && vn.id === t.voiceNoteId)
+    );
+    if (!match?.albumArtUrl) return sessionState;
+    return {
+      ...sessionState,
+      track: {
+        ...t,
+        albumArtUrl: match.albumArtUrl,
+      },
+    };
+  }, [sessionState, voiceNotes]);
+
+  const isController = enrichedSessionState.controller === identity;
   const partnerIdentity: UserIdentity = identity === 'SAKSHAM' ? 'HER' : 'SAKSHAM';
   const partnerBattery = identity ? batteries[partnerIdentity] : null;
   const myBattery = identity ? batteries[identity] : null;
@@ -301,7 +682,7 @@ export default function App() {
     resumeInterrupted,
     diagnostics,
   } = useAudioPlayer({
-    sessionState,
+    sessionState: enrichedSessionState,
     clockSync,
     delayTrimMs,
     isController,
@@ -332,7 +713,7 @@ export default function App() {
     }).catch((e) => console.warn('Failed switching to test source:', e));
   }, []);
 
-  if (bootstrapping) {
+  if (bootstrapping || !authReady) {
     return (
       <div className="min-h-[100dvh] w-full bg-[#050506] flex items-center justify-center text-white/64 text-[13px]">
         <div className="liquid-glass px-5 py-3 rounded-full">Opening your room…</div>
@@ -341,7 +722,17 @@ export default function App() {
   }
 
   if (!roomSession || !identity) {
-    return <SetupModal onComplete={handleSetupComplete} />;
+    return (
+      <SetupModal
+        firebaseUser={firebaseUser}
+        savedRooms={savedRooms}
+        loadingSavedRooms={loadingSavedRooms}
+        onSignInGoogle={handleSignInGoogle}
+        onSignOutGoogle={handleSignOutGoogle}
+        onRejoinSavedRoom={handleRejoinSavedRoom}
+        onComplete={handleSetupComplete}
+      />
+    );
   }
 
   return (
@@ -364,9 +755,10 @@ export default function App() {
       )}
 
       <PlayerView
+        roomId={roomId}
         myIdentity={identity}
         connectionState={connectionState}
-        sessionState={sessionState}
+        sessionState={enrichedSessionState}
         playbackMode={playbackMode}
         spotifyEnabled={spotifyEnabled}
         partners={partners}
@@ -419,7 +811,7 @@ export default function App() {
         isController={isController}
         isSettingsOpen={showSettingsModal}
         notice={notice}
-        drawingStrokes={drawingStrokes}
+        drawingStrokes={effectiveDrawingStrokes}
         partnerActiveStroke={partnerActiveStroke}
         partnerCursor={partnerCursor}
         onClearNotice={clearNotice}
@@ -432,23 +824,23 @@ export default function App() {
         onUpdateMyBattery={sendBatteryUpdate}
         onOpenSpotifyManager={() => setShowSpotifyModal(true)}
         onOpenSettings={() => setShowSettingsModal(true)}
-        onSendDrawingStroke={sendDrawingStroke}
+        onSendDrawingStroke={handleSendDrawingStroke}
         onSendActiveStroke={sendActiveStroke}
         onSendDrawingCursor={sendDrawingCursor}
-        onDrawingUndo={sendDrawingUndo}
-        onDrawingClear={sendDrawingClear}
+        onDrawingUndo={handleDrawingUndo}
+        onDrawingClear={handleDrawingClear}
         incomingHeart={incomingHeart}
         onSendHeart={sendHeart}
         partnerHeartbeat={partnerHeartbeat}
         onSendHeartbeatStart={sendHeartbeatStart}
         onSendHeartbeatStop={sendHeartbeatStop}
         listenerNames={listenerNames}
-        onUpdateListenerNames={sendUpdateListenerNames}
-        onResetListenerNames={sendResetListenerNames}
-        sharedNotes={sharedNotes}
-        onSendSharedNote={sendSharedNote}
-        onDeleteSharedNote={deleteSharedNote}
-        onClearSharedNotes={clearSharedNotes}
+        onUpdateListenerNames={handleUpdateListenerNames}
+        onResetListenerNames={handleResetListenerNames}
+        sharedNotes={effectiveSharedNotes}
+        onSendSharedNote={handleSendSharedNote}
+        onDeleteSharedNote={handleDeleteSharedNote}
+        onClearSharedNotes={handleClearSharedNotes}
       />
 
       <SpotifyManagerModal
@@ -462,11 +854,18 @@ export default function App() {
       <SettingsModal
         isOpen={showSettingsModal}
         onClose={() => setShowSettingsModal(false)}
+        roomId={roomId}
+        roomCode={roomSession.roomCode}
+        permanentRoom={permanentRoom}
+        onPermanentRoomUpdated={(next) => {
+          setPermanentRoom(next);
+          setRoomSession((prev) => (prev ? { ...prev, roomCode: next.roomCode } : prev));
+        }}
         myIdentity={identity}
         onResetSession={handleResetSession}
         listenerNames={listenerNames}
-        onUpdateListenerNames={sendUpdateListenerNames}
-        onResetListenerNames={sendResetListenerNames}
+        onUpdateListenerNames={handleUpdateListenerNames}
+        onResetListenerNames={handleResetListenerNames}
         keepScreenOn={keepScreenOn}
         onToggleKeepScreenOn={handleToggleKeepScreenOn}
         visualEffectsFull={visualEffectsFull}

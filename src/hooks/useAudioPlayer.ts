@@ -13,6 +13,7 @@ import {
 } from '../lib/sync-clock.js';
 import { getOrCreateAudioContext } from '../lib/haptic-heartbeat.js';
 import { ROMANTIC_55_PLAYLIST } from '../lib/romantic-playlist.js';
+import { resolveVoiceNoteAudioUrl } from '../lib/firestore-rooms.js';
 
 export interface BackgroundPlaybackDiagnostics {
   isIos: boolean;
@@ -363,7 +364,7 @@ export function useAudioPlayer({
     }
   }, [visualEffectsFull]);
 
-  // Track source switching effect
+  // Track source switching effect (supports permanent firestore-voice:// voice notes)
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -375,22 +376,52 @@ export function useAudioPlayer({
       return;
     }
 
-    const targetUrl = sessionState.track.audioUrl || '/api/test-tone.wav';
+    let cancelled = false;
+    const rawTargetUrl = sessionState.track.audioUrl || '/api/test-tone.wav';
     const currentResolvedSrc = audio.getAttribute('data-synctwo-src') || '';
 
-    if (currentResolvedSrc !== targetUrl) {
-      audio.setAttribute('data-synctwo-src', targetUrl);
-      // Only set crossOrigin for same-origin media so CORS-free external streams play on iOS/Android
-      if (targetUrl.startsWith('/')) {
-        audio.crossOrigin = 'use-credentials';
-      } else {
-        audio.removeAttribute('crossorigin');
+    const applySource = (playableUrl: string, logicalKey: string) => {
+      if (cancelled) return;
+      if (audio.getAttribute('data-synctwo-src') !== logicalKey) {
+        audio.setAttribute('data-synctwo-src', logicalKey);
+        if (playableUrl.startsWith('/')) {
+          audio.crossOrigin = 'use-credentials';
+        } else {
+          audio.removeAttribute('crossorigin');
+        }
+        audio.src = playableUrl;
+        audio.load();
       }
-      audio.src = targetUrl;
-      audio.load();
+      syncAudioImmediately();
+    };
+
+    if (rawTargetUrl.startsWith('firestore-voice://')) {
+      const rest = rawTargetUrl.slice('firestore-voice://'.length);
+      const slashIdx = rest.indexOf('/');
+      if (slashIdx > 0) {
+        const vnRoomId = rest.slice(0, slashIdx);
+        const vnId = rest.slice(slashIdx + 1);
+        if (currentResolvedSrc === rawTargetUrl) {
+          syncAudioImmediately();
+        } else {
+          resolveVoiceNoteAudioUrl(vnRoomId, vnId)
+            .then((blobUrl) => {
+              if (blobUrl) {
+                applySource(blobUrl, rawTargetUrl);
+              }
+            })
+            .catch((err) => console.warn('Could not load cloud voice note audio:', err));
+        }
+      }
+      return () => {
+        cancelled = true;
+      };
     }
 
-    syncAudioImmediately();
+    applySource(rawTargetUrl, rawTargetUrl);
+    return () => {
+      cancelled = true;
+    };
   }, [
     sessionState.track.id,
     sessionState.track.audioUrl,

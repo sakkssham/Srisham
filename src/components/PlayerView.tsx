@@ -109,6 +109,7 @@ const LazyTogetherStatusView = lazy(() =>
 );
 
 interface PlayerViewProps {
+  roomId?: string | null;
   myIdentity: UserIdentity;
   connectionState: ConnectionState;
   sessionState: SessionState;
@@ -230,6 +231,7 @@ const PageSkeleton: React.FC = () => (
 );
 
 export const PlayerView: React.FC<PlayerViewProps> = ({
+  roomId,
   myIdentity,
   connectionState,
   sessionState,
@@ -773,6 +775,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           <LazyMusicBrowserModal
             isOpen={true}
             onClose={() => navigateToPage('player')}
+            roomId={roomId}
             myIdentity={myIdentity}
             listenerNames={listenerNames}
             currentTrackId={track.trackKey || track.id}

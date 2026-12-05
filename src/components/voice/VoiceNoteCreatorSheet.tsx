@@ -18,10 +18,13 @@ import {
 import type { UserIdentity } from '../../lib/session-state.js';
 import { LiquidGlassSheet } from '../ui/LiquidGlassSheet.js';
 import { getInMemorySessionToken } from '../../lib/api-client.js';
+import { auth } from '../../lib/firebase.js';
+import { saveRoomVoiceNote } from '../../lib/firestore-rooms.js';
 
 interface VoiceNoteCreatorSheetProps {
   isOpen: boolean;
   onClose: () => void;
+  roomId?: string | null;
   myIdentity: UserIdentity;
   listenerNames: { SAKSHAM: string; HER: string };
   onCreated: () => void;
@@ -99,6 +102,7 @@ async function processSquareCoverJpeg(file: File): Promise<{ blob: Blob; preview
 export const VoiceNoteCreatorSheet: React.FC<VoiceNoteCreatorSheetProps> = ({
   isOpen,
   onClose,
+  roomId,
   myIdentity,
   listenerNames,
   onCreated,
@@ -388,6 +392,34 @@ export const VoiceNoteCreatorSheet: React.FC<VoiceNoteCreatorSheetProps> = ({
     setUploadProgress(5);
 
     try {
+      const uid = auth.currentUser?.uid;
+      if (roomId && uid) {
+        const resolvedCredit =
+          creditMode === 'CUSTOM'
+            ? customCredit.trim().slice(0, 24)
+            : creditMode === 'BOTH'
+            ? `${listenerNames.SAKSHAM} & ${listenerNames.HER}`
+            : creditMode === 'HER'
+            ? listenerNames.HER
+            : listenerNames.SAKSHAM;
+
+        await saveRoomVoiceNote({
+          roomId,
+          uid,
+          uploadedBy: myIdentity,
+          title: title.trim().slice(0, 60),
+          credit: resolvedCredit,
+          creditMode,
+          durationMs: Math.max(1000, detectedDurationMs || elapsedSec * 1000),
+          audioBlob,
+          coverBlob,
+          onProgress: (pct) => setUploadProgress(pct),
+        });
+        onCreated();
+        onClose();
+        return;
+      }
+
       const form = new FormData();
       form.append('audio', audioBlob, audioFilename);
       if (coverBlob) {

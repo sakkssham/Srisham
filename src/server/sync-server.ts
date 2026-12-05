@@ -28,6 +28,7 @@ import {
   pickNextTrackInRoom,
   resolveTrackByKey,
 } from './providers/track-resolver.js';
+import { validateAndResolveExternalUrl, validateExternalMediaUrl } from './security/ssrf.js';
 
 interface AuthenticatedClient {
   ws: WebSocket;
@@ -438,14 +439,90 @@ export class SyncServer {
             const found = await resolveTrackByKey(this.storage, room.roomId, requestedKey, {
               allowHeal: false,
             });
-            if (!found) {
+            if (found) {
+              resolvedTrack = found;
+            } else if (requestedKey.startsWith('voice:') && mut.track?.sourceType === 'voice') {
+              // Cloud Firestore voice note: server constructs strictly room-scoped URI (never trusts client URL)
+              const rawVoiceId = requestedKey.slice('voice:'.length);
+              if (!/^[A-Za-z0-9_-]{4,120}$/.test(rawVoiceId)) {
+                this.send(client.ws, {
+                  type: 'mutation_rejected',
+                  error: 'Invalid voice note identifier',
+                });
+                return;
+              }
+              const durationMs = Math.min(310_000, Math.max(500, mut.track.durationMs || 5000));
+              resolvedTrack = {
+                id: requestedKey,
+                trackKey: requestedKey,
+                title: mut.track.title || 'Voice Note',
+                artist: mut.track.artist || 'Voice Note',
+                durationMs,
+                albumArtUrl: '',
+                sourceType: 'voice',
+                audioUrl: `firestore-voice://${room.roomId}/${rawVoiceId}`,
+                genre: 'Voice Note',
+                isVoiceNote: true,
+                voiceNoteId: rawVoiceId,
+              };
+            } else if (
+              requestedKey.startsWith('url:') &&
+              mut.track?.sourceType === 'stream' &&
+              mut.track.audioUrl
+            ) {
+              // Cloud Firestore added direct stream track after ephemeral container restart: enforce strict SSRF check
+              const urlCheck = await validateAndResolveExternalUrl(mut.track.audioUrl);
+              if (!urlCheck.valid || !urlCheck.normalized) {
+                this.send(client.ws, {
+                  type: 'mutation_rejected',
+                  error: 'Stream URL is not allowed',
+                });
+                return;
+              }
+              let safeArtUrl = '';
+              if (mut.track.albumArtUrl) {
+                const artCheck = validateExternalMediaUrl(mut.track.albumArtUrl);
+                if (artCheck.valid && artCheck.normalized) {
+                  safeArtUrl = artCheck.normalized;
+                }
+              }
+              const durationMs = Math.min(3_600_000, Math.max(500, mut.track.durationMs || 180_000));
+              const safeTitle = mut.track.title || 'Shared Stream';
+              const safeArtist = mut.track.artist || 'Direct Link';
+              this.storage.addLibraryTrack({
+                id: requestedKey,
+                roomId: room.roomId,
+                trackKey: requestedKey,
+                provider: 'url',
+                externalId: null,
+                title: safeTitle,
+                artist: safeArtist,
+                durationMs,
+                albumArtUrl: safeArtUrl,
+                audioUrl: urlCheck.normalized,
+                genre: 'Added',
+                addedBy: client.slot,
+                addedAt: now,
+              });
+              resolvedTrack = {
+                id: requestedKey,
+                trackKey: requestedKey,
+                title: safeTitle,
+                artist: safeArtist,
+                durationMs,
+                albumArtUrl: safeArtUrl,
+                sourceType: 'stream',
+                audioUrl: urlCheck.normalized,
+                genre: 'Added',
+                isAdded: true,
+              };
+            } else {
               this.send(client.ws, {
                 type: 'mutation_rejected',
                 error: 'Track is not available in this room',
               });
               return;
             }
-            resolvedTrack = found;
           }
         }
 

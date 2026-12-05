@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
+import type { User } from 'firebase/auth';
 import { UserIdentity } from '../lib/session-state.js';
 import {
   KeyRound,
@@ -14,13 +15,21 @@ import {
   Check,
   Link as LinkIcon,
   ShieldCheck,
-  AlertTriangle,
+  LogOut,
+  Sparkles,
 } from 'lucide-react';
 import {
   evaluateRoomCodeStrength,
   generateRoomCode,
 } from '../lib/room-codes.js';
 import { apiJson, setInMemorySessionToken } from '../lib/api-client.js';
+import {
+  connectRoomSyncBridge,
+  createPermanentRoom,
+  joinPermanentRoomByCode,
+  PermanentRoomDoc,
+  resolveMemberSlot,
+} from '../lib/firestore-rooms.js';
 
 export interface RoomSessionInfo {
   roomId: string;
@@ -28,51 +37,55 @@ export interface RoomSessionInfo {
   deviceId: string;
   spotifyEnabled: boolean;
   listenerNames?: { SAKSHAM: string; HER: string };
+  roomCode?: string;
 }
 
 interface SetupModalProps {
-  onComplete: (session: RoomSessionInfo) => void;
+  firebaseUser: User | null;
+  savedRooms: PermanentRoomDoc[];
+  loadingSavedRooms: boolean;
+  onSignInGoogle: () => Promise<void>;
+  onSignOutGoogle: () => Promise<void>;
+  onRejoinSavedRoom: (room: PermanentRoomDoc) => Promise<void>;
+  onComplete: (session: RoomSessionInfo, permanentRoom?: PermanentRoomDoc) => void;
 }
 
-export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
+export const SetupModal: React.FC<SetupModalProps> = ({
+  firebaseUser,
+  savedRooms,
+  loadingSavedRooms,
+  onSignInGoogle,
+  onSignOutGoogle,
+  onRejoinSavedRoom,
+  onComplete,
+}) => {
   const [mode, setMode] = useState<'join' | 'create'>('join');
   const [selectedSlot, setSelectedSlot] = useState<UserIdentity>('SAKSHAM');
   const [joinCode, setJoinCode] = useState<string>('');
   const [createCodeMode, setCreateCodeMode] = useState<'generated' | 'custom'>('generated');
   const [generatedCode, setGeneratedCode] = useState<string>(() => generateRoomCode(4));
   const [customCode, setCustomCode] = useState<string>('');
-  const [inviteKey, setInviteKey] = useState<string>('');
-  const [requiresInviteKey, setRequiresInviteKey] = useState<boolean>(false);
 
-  const [slotConflict, setSlotConflict] = useState<{ slot: UserIdentity; existingDeviceName: string } | null>(null);
   const [createdRoomResult, setCreatedRoomResult] = useState<{
     session: RoomSessionInfo;
     roomCode: string;
+    permanentRoom: PermanentRoomDoc;
   } | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isSigningIn, setIsSigningIn] = useState<boolean>(false);
+  const [rejoiningRoomId, setRejoiningRoomId] = useState<string | null>(null);
   const [isExchangingInvite, setIsExchangingInvite] = useState<boolean>(false);
 
   const activeCreateCode = createCodeMode === 'generated' ? generatedCode : customCode;
   const strength = useMemo(() => evaluateRoomCodeStrength(activeCreateCode), [activeCreateCode]);
 
-  // Fetch non-secret server creation config
+  // Handle legacy ?invite= links once signed in
   useEffect(() => {
-    apiJson<{ requiresInviteKey?: boolean }>('/api/rooms/config')
-      .then(({ ok, data }) => {
-        if (ok && typeof data.requiresInviteKey === 'boolean') {
-          setRequiresInviteKey(data.requiresInviteKey);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  // Exchange single-use ?invite=<token> automatically and clean the URL immediately
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !firebaseUser) return;
     const params = new URLSearchParams(window.location.search);
     const inviteToken = params.get('invite');
     if (!inviteToken) return;
@@ -96,19 +109,50 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
             listenerNames: data.listenerNames,
           });
         } else {
-          setError(data.error || 'This invite link is invalid or has already been used.');
+          setError(data.error || 'This invite link is invalid or has already been used. Enter your room code instead.');
         }
       })
       .catch(() => {
-        setError('Could not reach server to verify invite link.');
+        setError('Could not verify invite link. Enter your room code below.');
       })
       .finally(() => {
         setIsExchangingInvite(false);
       });
-  }, [onComplete]);
+  }, [firebaseUser, onComplete]);
 
-  const handleJoinSubmit = async (e?: React.FormEvent, replaceDevice = false) => {
-    e?.preventDefault();
+  const handleGoogleSignIn = async () => {
+    setError(null);
+    setIsSigningIn(true);
+    try {
+      await onSignInGoogle();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sign-in was cancelled.';
+      if (!msg.includes('popup-closed-by-user')) {
+        setError(msg);
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleRejoinClick = async (room: PermanentRoomDoc) => {
+    setError(null);
+    setRejoiningRoomId(room.roomId);
+    try {
+      await onRejoinSavedRoom(room);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not rejoin room.');
+    } finally {
+      setRejoiningRoomId(null);
+    }
+  };
+
+  const handleJoinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser) {
+      setError('Sign in with Google first to join your permanent room.');
+      return;
+    }
     const trimmed = joinCode.trim();
     if (trimmed.length < 4) {
       setError('Enter your room code to join.');
@@ -119,41 +163,38 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
     setError(null);
 
     try {
-      const { ok, status, data } = await apiJson('/api/rooms/join', {
-        method: 'POST',
-        body: JSON.stringify({
-          code: trimmed,
-          slot: selectedSlot,
-          replaceDevice,
-        }),
+      const { room, slot } = await joinPermanentRoomByCode({
+        user: firebaseUser,
+        roomCode: trimmed,
       });
 
-      if (status === 409 && data.code === 'SLOT_OCCUPIED') {
-        setSlotConflict({
-          slot: data.slot || selectedSlot,
-          existingDeviceName: data.existingDeviceName || 'Another device',
-        });
+      const bridge = await connectRoomSyncBridge({
+        roomId: room.roomId,
+        roomCode: room.roomCode,
+        slot,
+        listenerNames: room.listenerNames,
+        spotifyEnabled: room.spotifyEnabled,
+      });
+
+      if (!bridge.ok) {
+        setError(bridge.error || 'Could not connect live sync.');
         setIsSubmitting(false);
         return;
       }
 
-      if (!ok || !data.success) {
-        setError(data.error || 'Could not join room');
-        setIsSubmitting(false);
-        return;
-      }
-
-      setSlotConflict(null);
-      if (data.sessionToken) setInMemorySessionToken(data.sessionToken);
-      onComplete({
-        roomId: data.roomId,
-        slot: data.slot,
-        deviceId: data.deviceId,
-        spotifyEnabled: Boolean(data.spotifyEnabled),
-        listenerNames: data.listenerNames,
-      });
-    } catch {
-      setError('Network error connecting to SyncTwo server.');
+      onComplete(
+        {
+          roomId: room.roomId,
+          slot,
+          deviceId: bridge.deviceId,
+          spotifyEnabled: room.spotifyEnabled,
+          listenerNames: room.listenerNames,
+          roomCode: room.roomCode,
+        },
+        room
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not join room.');
     } finally {
       setIsSubmitting(false);
     }
@@ -161,6 +202,10 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!firebaseUser) {
+      setError('Sign in with Google first to create a permanent room.');
+      return;
+    }
     if (!strength.valid) {
       setError(strength.reason || 'Choose a stronger room code.');
       return;
@@ -170,34 +215,40 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
     setError(null);
 
     try {
-      const { ok, data } = await apiJson('/api/rooms', {
-        method: 'POST',
-        body: JSON.stringify({
-          slot: selectedSlot,
-          customCode: activeCreateCode.trim(),
-          inviteKey: inviteKey.trim() || undefined,
-        }),
+      const room = await createPermanentRoom({
+        user: firebaseUser,
+        slot: selectedSlot,
+        roomCode: activeCreateCode.trim(),
       });
 
-      if (!ok || !data.success) {
-        setError(data.error || 'Could not create room');
+      const bridge = await connectRoomSyncBridge({
+        roomId: room.roomId,
+        roomCode: room.roomCode,
+        slot: selectedSlot,
+        listenerNames: room.listenerNames,
+        spotifyEnabled: room.spotifyEnabled,
+      });
+
+      if (!bridge.ok) {
+        setError(bridge.error || 'Room created, but live sync failed to connect.');
         setIsSubmitting(false);
         return;
       }
 
-      if (data.sessionToken) setInMemorySessionToken(data.sessionToken);
       setCreatedRoomResult({
-        roomCode: data.roomCode,
+        roomCode: room.roomCode,
+        permanentRoom: room,
         session: {
-          roomId: data.roomId,
-          slot: data.slot,
-          deviceId: data.deviceId,
-          spotifyEnabled: Boolean(data.spotifyEnabled),
-          listenerNames: data.listenerNames,
+          roomId: room.roomId,
+          slot: selectedSlot,
+          deviceId: bridge.deviceId,
+          spotifyEnabled: room.spotifyEnabled,
+          listenerNames: room.listenerNames,
+          roomCode: room.roomCode,
         },
       });
-    } catch {
-      setError('Network error connecting to SyncTwo server.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create room.');
     } finally {
       setIsSubmitting(false);
     }
@@ -213,17 +264,10 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
 
   const handleCopyOneTimeInvite = async () => {
     if (!createdRoomResult) return;
-    const partnerSlot: UserIdentity = createdRoomResult.session.slot === 'SAKSHAM' ? 'HER' : 'SAKSHAM';
-    const { ok, data } = await apiJson('/api/rooms/invite', {
-      method: 'POST',
-      body: JSON.stringify({ targetSlot: partnerSlot }),
-    });
-    if (ok && data.inviteToken) {
-      const url = `${window.location.origin}/?invite=${encodeURIComponent(data.inviteToken)}`;
-      await navigator.clipboard.writeText(url);
-      setCopiedInvite(true);
-      window.setTimeout(() => setCopiedInvite(false), 2400);
-    }
+    const shareText = `Join my Srisham room with code: ${createdRoomResult.roomCode}\n${window.location.origin}/`;
+    await navigator.clipboard.writeText(shareText);
+    setCopiedInvite(true);
+    window.setTimeout(() => setCopiedInvite(false), 2400);
   };
 
   const strengthColor =
@@ -250,21 +294,53 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
           <p className="type-caption">Private synchronized listening room for two</p>
         </div>
 
-        {isExchangingInvite ? (
+        {!firebaseUser ? (
+          <div className="space-y-4 relative z-10">
+            <div className="liquid-glass-inner p-4 rounded-[22px] space-y-2 text-center">
+              <p className="text-[13px] font-medium text-white/90">
+                Keep your room &amp; voice notes forever
+              </p>
+              <p className="text-[12px] text-white/56 leading-relaxed">
+                Sign in once with Google so you automatically enter your room on every visit — no retyping room codes, and voice notes, notes, and drawings never vanish.
+              </p>
+            </div>
+
+            {error && (
+              <div role="alert" className="px-4 py-3 rounded-[18px] bg-rose-500/15 text-[12px] text-rose-200">
+                {error}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={isSigningIn}
+              onClick={handleGoogleSignIn}
+              className="glass-press w-full py-3.5 px-6 min-h-[48px] rounded-full font-medium text-[14px] disabled:opacity-50 flex items-center justify-center gap-2.5 cursor-pointer"
+              style={{
+                background:
+                  'linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #ffffff) 0%, var(--accent) 100%)',
+                color: 'var(--accent-ink)',
+                boxShadow: '0 10px 28px -6px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.45)',
+              }}
+            >
+              <span>{isSigningIn ? 'Signing in…' : 'Continue with Google'}</span>
+              {!isSigningIn && <ArrowRight className="w-4 h-4 stroke-[2]" />}
+            </button>
+          </div>
+        ) : isExchangingInvite ? (
           <div className="py-10 text-center space-y-3">
             <p className="text-[14px] font-medium text-white/88">Opening your private invite…</p>
-            <p className="text-[12px] text-white/52">Verifying one-time room pass</p>
+            <p className="text-[12px] text-white/52">Verifying room pass</p>
           </div>
         ) : createdRoomResult ? (
-          /* One-time Room Code Confirmation View */
           <div className="space-y-5 relative z-10">
             <div className="liquid-glass-inner p-4 rounded-[22px] space-y-3">
               <div className="flex items-center gap-2 text-[12px] font-medium text-emerald-300">
                 <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>Your private room is ready</span>
+                <span>Your permanent room is ready</span>
               </div>
               <p className="text-[12px] text-white/62 leading-relaxed">
-                Save this room code or send a one-time invite link to your partner. You can reveal or rotate the code anytime in Settings.
+                Share this room code with your partner once. After both of you join, your app will open straight into this room automatically every time.
               </p>
 
               <div className="p-3.5 rounded-[16px] bg-black/35 font-mono text-[14px] text-center text-white/94 tracking-wide select-all break-all">
@@ -286,14 +362,14 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
                   className="liquid-glass-inner glass-press py-2.5 px-3 min-h-[44px] rounded-full text-[12px] font-medium text-white/90 flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   {copiedInvite ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <LinkIcon className="w-3.5 h-3.5" />}
-                  <span>{copiedInvite ? 'Link copied' : 'Invite link'}</span>
+                  <span>{copiedInvite ? 'Copied share' : 'Share invite'}</span>
                 </button>
               </div>
             </div>
 
             <button
               type="button"
-              onClick={() => onComplete(createdRoomResult.session)}
+              onClick={() => onComplete(createdRoomResult.session, createdRoomResult.permanentRoom)}
               className="glass-press w-full py-3.5 px-6 min-h-[48px] rounded-full font-medium text-[14px] flex items-center justify-center gap-2 cursor-pointer"
               style={{
                 background:
@@ -308,6 +384,62 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
           </div>
         ) : (
           <div className="space-y-5 relative z-10">
+            {/* Signed-in account pill */}
+            <div className="flex items-center justify-between px-3.5 py-2 rounded-full bg-white/[0.04] text-[12px]">
+              <span className="text-white/70 truncate">
+                {firebaseUser.displayName || firebaseUser.email || 'Signed in'}
+              </span>
+              <button
+                type="button"
+                onClick={onSignOutGoogle}
+                className="text-white/48 hover:text-white/85 flex items-center gap-1 text-[11px] shrink-0 cursor-pointer"
+              >
+                <LogOut className="w-3 h-3" />
+                <span>Sign out</span>
+              </button>
+            </div>
+
+            {/* 1-tap Saved Permanent Rooms */}
+            {!loadingSavedRooms && savedRooms.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-white/52 px-1">
+                  <Sparkles className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+                  <span>Your saved rooms (1-tap rejoin)</span>
+                </div>
+                <div className="space-y-2">
+                  {savedRooms.map((room) => {
+                    const seat = room.mySlot || resolveMemberSlot(room, firebaseUser.uid);
+                    const seatLabel = seat === 'HER' ? room.listenerNames.HER : room.listenerNames.SAKSHAM;
+                    const isJoiningThis = rejoiningRoomId === room.roomId;
+                    return (
+                      <button
+                        key={room.roomId}
+                        type="button"
+                        disabled={Boolean(rejoiningRoomId)}
+                        onClick={() => handleRejoinClick(room)}
+                        className="liquid-glass-inner glass-press w-full px-4 py-3 rounded-[20px] flex items-center justify-between gap-3 text-left cursor-pointer disabled:opacity-60"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[14px] font-medium text-white/94 truncate">
+                            {room.listenerNames.SAKSHAM} &amp; {room.listenerNames.HER}
+                          </div>
+                          <div className="text-[11px] text-white/52 truncate font-mono mt-0.5">
+                            Seat: {seatLabel} · {room.roomCode}
+                          </div>
+                        </div>
+                        <span
+                          className="px-3.5 py-1.5 rounded-full text-[12px] font-medium shrink-0"
+                          style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                        >
+                          {isJoiningThis ? 'Opening…' : 'Rejoin'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Segmented Mode Toggle */}
             <div className="liquid-glass-inner grid grid-cols-2 gap-1 p-1 rounded-full">
               {(
@@ -324,7 +456,6 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
                     onClick={() => {
                       setMode(tab.id);
                       setError(null);
-                      setSlotConflict(null);
                     }}
                     className="glass-press py-2.5 min-h-[40px] rounded-full text-[12px] font-medium transition-all cursor-pointer"
                     style={{
@@ -340,48 +471,12 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
               })}
             </div>
 
-            {/* Slot Selection */}
-            <div className="space-y-2">
-              <label className="type-micro block">1. Pick your seat</label>
-              <div className="grid grid-cols-2 gap-3">
-                {(
-                  [
-                    { id: 'SAKSHAM' as UserIdentity, label: 'Him', caption: 'Android / Chrome' },
-                    { id: 'HER' as UserIdentity, label: 'Her', caption: 'iPhone / Safari' },
-                  ] as const
-                ).map((item) => {
-                  const selected = selectedSlot === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => {
-                        setSelectedSlot(item.id);
-                        setSlotConflict(null);
-                        setError(null);
-                      }}
-                      className="liquid-glass-inner glass-press py-3.5 px-3 rounded-[22px] text-center flex flex-col items-center gap-0.5 min-h-[68px] cursor-pointer"
-                      style={{
-                        background: selected
-                          ? 'linear-gradient(145deg, color-mix(in srgb, var(--accent-soft) 80%, rgba(255,255,255,0.16)) 0%, color-mix(in srgb, var(--accent-soft) 38%, rgba(255,255,255,0.05)) 100%)'
-                          : undefined,
-                      }}
-                    >
-                      <span className="text-[14px] font-semibold tracking-wide text-white/94">{item.label}</span>
-                      <span className="text-[11px] text-white/54">{item.caption}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
             {mode === 'join' ? (
-              <form onSubmit={(e) => handleJoinSubmit(e, false)} className="space-y-4">
+              <form onSubmit={handleJoinSubmit} className="space-y-4">
                 <div className="space-y-2">
                   <label htmlFor="join-room-code" className="type-micro flex items-center gap-1.5">
                     <KeyRound className="w-3.5 h-3.5 text-white/50" />
-                    <span>2. Room Code</span>
+                    <span>Room Code</span>
                   </label>
                   <input
                     id="join-room-code"
@@ -389,7 +484,6 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
                     value={joinCode}
                     onChange={(e) => {
                       setJoinCode(e.target.value);
-                      setSlotConflict(null);
                       setError(null);
                     }}
                     placeholder="e.g. maple-orbit-velvet-harbor"
@@ -397,36 +491,10 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
                     autoComplete="off"
                     spellCheck="false"
                   />
+                  <p className="text-[11px] text-white/46 px-1">
+                    Your seat is assigned automatically and saved to your Google account.
+                  </p>
                 </div>
-
-                {slotConflict && (
-                  <div className="liquid-glass-inner p-3.5 rounded-[18px] space-y-3 border border-amber-300/20">
-                    <div className="flex items-start gap-2 text-[12px] text-amber-200">
-                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>
-                        This seat is paired with <strong>{slotConflict.existingDeviceName}</strong>. Replace that device?
-                      </span>
-                    </div>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setSlotConflict(null)}
-                        className="liquid-glass-inner glass-press flex-1 py-2.5 min-h-[40px] rounded-full text-[12px] text-white/75 cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isSubmitting}
-                        onClick={() => handleJoinSubmit(undefined, true)}
-                        className="glass-press flex-1 py-2.5 min-h-[40px] rounded-full text-[12px] font-medium cursor-pointer"
-                        style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
-                      >
-                        Replace device
-                      </button>
-                    </div>
-                  </div>
-                )}
 
                 {error && (
                   <div role="alert" className="px-4 py-3 rounded-[18px] bg-rose-500/15 text-[12px] text-rose-200">
@@ -451,24 +519,40 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
               </form>
             ) : (
               <form onSubmit={handleCreateSubmit} className="space-y-4">
-                {requiresInviteKey && (
-                  <div className="space-y-1.5">
-                    <label htmlFor="create-invite-key" className="type-micro block">
-                      Server Invite Key
-                    </label>
-                    <input
-                      id="create-invite-key"
-                      type="password"
-                      value={inviteKey}
-                      onChange={(e) => {
-                        setInviteKey(e.target.value);
-                        setError(null);
-                      }}
-                      placeholder="Required by server host"
-                      className="liquid-glass-inner w-full px-4 py-3 min-h-[44px] rounded-[18px] text-[13px] text-white/94 placeholder:text-white/38"
-                    />
+                {/* Slot Selection */}
+                <div className="space-y-2">
+                  <label className="type-micro block">1. Pick your seat</label>
+                  <div className="grid grid-cols-2 gap-3">
+                    {(
+                      [
+                        { id: 'SAKSHAM' as UserIdentity, label: 'Him', caption: 'Android / Chrome' },
+                        { id: 'HER' as UserIdentity, label: 'Her', caption: 'iPhone / Safari' },
+                      ] as const
+                    ).map((item) => {
+                      const selected = selectedSlot === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setSelectedSlot(item.id);
+                            setError(null);
+                          }}
+                          className="liquid-glass-inner glass-press py-3.5 px-3 rounded-[22px] text-center flex flex-col items-center gap-0.5 min-h-[68px] cursor-pointer"
+                          style={{
+                            background: selected
+                              ? 'linear-gradient(145deg, color-mix(in srgb, var(--accent-soft) 80%, rgba(255,255,255,0.16)) 0%, color-mix(in srgb, var(--accent-soft) 38%, rgba(255,255,255,0.05)) 100%)'
+                              : undefined,
+                          }}
+                        >
+                          <span className="text-[14px] font-semibold tracking-wide text-white/94">{item.label}</span>
+                          <span className="text-[11px] text-white/54">{item.caption}</span>
+                        </button>
+                      );
+                    })}
                   </div>
-                )}
+                </div>
 
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
@@ -532,7 +616,7 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
                     <div className="flex items-center justify-between text-[11px]">
                       <span style={{ color: strengthColor }}>{strength.label}</span>
                       <span className="text-white/48">
-                        {strength.reason || 'Permanent room · changeable anytime'}
+                        {strength.reason || 'Permanent cloud room · saved forever'}
                       </span>
                     </div>
                   </div>
@@ -546,7 +630,7 @@ export const SetupModal: React.FC<SetupModalProps> = ({ onComplete }) => {
 
                 <button
                   type="submit"
-                  disabled={isSubmitting || !strength.valid || (requiresInviteKey && !inviteKey.trim())}
+                  disabled={isSubmitting || !strength.valid}
                   className="glass-press w-full py-3.5 px-6 min-h-[48px] rounded-full font-medium text-[14px] disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
                   style={{
                     background:

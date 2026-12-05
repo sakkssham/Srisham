@@ -439,6 +439,13 @@ export function useSyncConnection(
             ? `builtin:${mutation.track.id}`
             : undefined);
 
+        const isCloudVoice = mutation.track?.sourceType === 'voice';
+        const isUrlTrack = Boolean(trackKey?.startsWith('url:'));
+        const safePublicArt =
+          mutation.track?.albumArtUrl && mutation.track.albumArtUrl.startsWith('https://')
+            ? mutation.track.albumArtUrl.slice(0, 1024)
+            : undefined;
+
         sendRaw({
           type: 'mutate_playback',
           mutation: {
@@ -450,6 +457,20 @@ export function useSyncConnection(
                   id: mutation.track.id,
                   sourceType: mutation.track.sourceType,
                   spotifyUri: mutation.track.spotifyUri,
+                  ...(isCloudVoice || isUrlTrack
+                    ? {
+                        title: mutation.track.title?.slice(0, 160),
+                        artist: mutation.track.artist?.slice(0, 160),
+                        durationMs: Math.max(500, Math.round(mutation.track.durationMs || 5000)),
+                        voiceNoteId: mutation.track.voiceNoteId,
+                      }
+                    : {}),
+                  ...(isUrlTrack && mutation.track.audioUrl?.startsWith('http')
+                    ? {
+                        audioUrl: mutation.track.audioUrl.slice(0, 1024),
+                        albumArtUrl: safePublicArt,
+                      }
+                    : {}),
                 }
               : undefined,
           },

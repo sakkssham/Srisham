@@ -505,4 +505,99 @@ test('End-to-end Acceptance Suite (Security, Multi-tenancy, Library, Likes, Voic
     const roomBMe = await api('/api/rooms/me', { token: roomBToken });
     assert.equal(roomBMe.status, 200);
   });
+
+  // 12. Cloud Firestore Sync Bridge hydration + Cloud Voice Note WS playback
+  await t.test('12. Sync bridge hydrates permanent Firestore roomId, blocks wrong code, and syncs cloud voice notes', async () => {
+    const cloudRoomId = 'room_cloud_perm_test01';
+    const cloudCode = 'VELVET-MOON-7421';
+
+    const bridgeHim = await api('/api/rooms/sync-bridge', {
+      method: 'POST',
+      body: JSON.stringify({
+        roomId: cloudRoomId,
+        roomCode: cloudCode,
+        slot: 'SAKSHAM',
+        listenerNames: { SAKSHAM: 'Saksham', HER: 'Riya' },
+        spotifyEnabled: false,
+      }),
+    });
+    assert.equal(bridgeHim.status, 200);
+    assert.equal((bridgeHim.body as any).roomId, cloudRoomId);
+    const bridgeHimToken = (bridgeHim.body as any).sessionToken;
+    assert.ok(bridgeHimToken);
+
+    // Wrong code for same roomId is rejected with 401
+    const badCode = await api('/api/rooms/sync-bridge', {
+      method: 'POST',
+      body: JSON.stringify({
+        roomId: cloudRoomId,
+        roomCode: 'WRONG-CODE-9999',
+        slot: 'HER',
+      }),
+    });
+    assert.equal(badCode.status, 401);
+
+    // Partner joins same permanent roomId with valid code
+    const bridgeHer = await api('/api/rooms/sync-bridge', {
+      method: 'POST',
+      body: JSON.stringify({
+        roomId: cloudRoomId,
+        roomCode: cloudCode,
+        slot: 'HER',
+      }),
+    });
+    assert.equal(bridgeHer.status, 200);
+    const bridgeHerToken = (bridgeHer.body as any).sessionToken;
+
+    const wsHim = new WebSocket(wsBaseUrl, {
+      headers: { Authorization: `Bearer ${bridgeHimToken}` },
+    });
+    const wsHer = new WebSocket(wsBaseUrl, {
+      headers: { Authorization: `Bearer ${bridgeHerToken}` },
+    });
+    try {
+      await Promise.all([
+        waitForWsMessage(wsHim, (m) => m.type === 'sync_state'),
+        waitForWsMessage(wsHer, (m) => m.type === 'sync_state'),
+      ]);
+      // Both agree on SAKSHAM as controller
+      const pCtrl = waitForWsMessage(wsHer, (m) => m.type === 'sync_state' && m.sessionState?.controller === 'SAKSHAM');
+      wsHim.send(JSON.stringify({ type: 'set_choice', choice: 'SAKSHAM' }));
+      wsHer.send(JSON.stringify({ type: 'set_choice', choice: 'SAKSHAM' }));
+      await pCtrl;
+
+      // Play a Firestore cloud voice note not present in ephemeral SQLite
+      const pCloudVoice = waitForWsMessage(
+        wsHer,
+        (m) => m.type === 'sync_state' && m.sessionState?.track?.trackKey === 'voice:vn_cloud_1234'
+      );
+      wsHim.send(
+        JSON.stringify({
+          type: 'mutate_playback',
+          mutation: {
+            type: 'change_track',
+            trackKey: 'voice:vn_cloud_1234',
+            track: {
+              id: 'voice:vn_cloud_1234',
+              sourceType: 'voice',
+              title: 'Rainy Night Note',
+              artist: 'Saksham',
+              durationMs: 12000,
+              voiceNoteId: 'vn_cloud_1234',
+            },
+          },
+        })
+      );
+      const voiceMsg = await pCloudVoice;
+      assert.equal(voiceMsg.sessionState.track.title, 'Rainy Night Note');
+      assert.equal(
+        voiceMsg.sessionState.track.audioUrl,
+        `firestore-voice://${cloudRoomId}/vn_cloud_1234`
+      );
+    } finally {
+      wsHim.close();
+      wsHer.close();
+    }
+  });
 });
+

@@ -11,6 +11,7 @@ import { VoiceNoteCreatorSheet } from './VoiceNoteCreatorSheet.js';
 import { formatDuration } from '../MusicBrowserModal.js';
 
 interface VoiceNotesTabProps {
+  roomId?: string | null;
   myIdentity: UserIdentity;
   listenerNames: { SAKSHAM: string; HER: string };
   currentTrackId: string;
@@ -41,6 +42,7 @@ function getInitials(title: string): string {
 }
 
 export const VoiceNotesTab: React.FC<VoiceNotesTabProps> = ({
+  roomId,
   myIdentity,
   listenerNames,
   currentTrackId,
@@ -243,6 +245,7 @@ export const VoiceNotesTab: React.FC<VoiceNotesTabProps> = ({
       <VoiceNoteCreatorSheet
         isOpen={showCreator}
         onClose={() => setShowCreator(false)}
+        roomId={roomId}
         myIdentity={myIdentity}
         listenerNames={listenerNames}
         onCreated={onRefreshVoiceNotes}

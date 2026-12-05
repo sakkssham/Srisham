@@ -199,24 +199,33 @@ export async function resolveTrackByKey(
         const match = candidates.find((c) => {
           const sim = titleSimilarity(builtin.title, c.title);
           const durationDiff = Math.abs(c.durationMs - builtin.durationMs);
-          return sim >= 0.45 && durationDiff <= 15_000 && Boolean(c.audioUrl);
+          return sim >= 0.45 && durationDiff <= 15_000;
         });
-        if (match && match.audioUrl) {
-          storage.saveTrackHeal({
-            builtinTrackId: builtin.id,
-            provider: 'jiosaavn',
-            externalId: match.externalId,
-            audioUrl: match.audioUrl,
-            albumArtUrl: match.albumArtUrl || builtin.albumArtUrl || '',
-            durationMs: match.durationMs,
-            healedAt: Date.now(),
-          });
-          return {
-            ...builtin,
-            trackKey: `builtin:${builtin.id}`,
-            audioUrl: match.audioUrl,
-            albumArtUrl: builtin.albumArtUrl || match.albumArtUrl,
-          };
+        if (match) {
+          let healedAudioUrl = match.audioUrl;
+          let healedArtUrl = match.albumArtUrl;
+          if (!healedAudioUrl) {
+            const resolved = await jioSaavnProvider.resolveStream(match.externalId);
+            healedAudioUrl = resolved?.audioUrl;
+            healedArtUrl = healedArtUrl || resolved?.albumArtUrl || '';
+          }
+          if (healedAudioUrl) {
+            storage.saveTrackHeal({
+              builtinTrackId: builtin.id,
+              provider: 'jiosaavn',
+              externalId: match.externalId,
+              audioUrl: healedAudioUrl,
+              albumArtUrl: healedArtUrl || builtin.albumArtUrl || '',
+              durationMs: match.durationMs,
+              healedAt: Date.now(),
+            });
+            return {
+              ...builtin,
+              trackKey: `builtin:${builtin.id}`,
+              audioUrl: healedAudioUrl,
+              albumArtUrl: builtin.albumArtUrl || healedArtUrl,
+            };
+          }
         }
       } catch {
         // Provider down; return original built-in track

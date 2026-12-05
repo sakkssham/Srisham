@@ -25,6 +25,8 @@ import { LiquidGlassSheet } from './ui/LiquidGlassSheet.js';
 import { LiquidGlassPage } from './ui/LiquidGlassPage.js';
 import { ArtworkIllustration } from './ArtworkIllustration.js';
 import { VoiceNotesTab } from './voice/VoiceNotesTab.js';
+import { auth } from '../lib/firebase.js';
+import { saveRoomAddedTrack } from '../lib/firestore-rooms.js';
 import { LikedSongsSheet } from './player/LikedSongsSheet.js';
 import type {
   RoomAddedTrack,
@@ -47,6 +49,7 @@ interface ProviderSearchTrack {
 interface MusicBrowserModalProps {
   isOpen: boolean;
   onClose: () => void;
+  roomId?: string | null;
   myIdentity: UserIdentity;
   listenerNames: { SAKSHAM: string; HER: string };
   currentTrackId: string;
@@ -80,6 +83,7 @@ export function formatDuration(ms: number): string {
 export const MusicBrowserModal: React.FC<MusicBrowserModalProps> = ({
   isOpen,
   onClose,
+  roomId,
   myIdentity,
   listenerNames,
   currentTrackId,
@@ -204,7 +208,7 @@ export const MusicBrowserModal: React.FC<MusicBrowserModalProps> = ({
   const handleAddRemoteTrack = async (item: ProviderSearchTrack) => {
     if (addedTrackKeySet.has(item.trackKey)) return;
     setAddingTrackKey(item.trackKey);
-    const { ok, error } = await apiJson('/api/library/added', {
+    const { ok, data, error } = await apiJson<{ track?: RoomAddedTrack }>('/api/library/added', {
       method: 'POST',
       body: JSON.stringify({
         provider: 'jiosaavn',
@@ -215,6 +219,25 @@ export const MusicBrowserModal: React.FC<MusicBrowserModalProps> = ({
         albumArtUrl: item.albumArtUrl,
       }),
     });
+    const uid = auth.currentUser?.uid;
+    if (ok && roomId && uid) {
+      await saveRoomAddedTrack(roomId, uid, {
+        id: data?.track?.trackKey || item.trackKey,
+        trackKey: data?.track?.trackKey || item.trackKey,
+        provider: 'jiosaavn',
+        externalId: item.externalId,
+        title: data?.track?.title || item.title,
+        artist: data?.track?.artist || item.artist,
+        durationMs: data?.track?.durationMs || item.durationMs || 180000,
+        albumArtUrl: data?.track?.albumArtUrl || item.albumArtUrl || '',
+        sourceType: 'stream',
+        audioUrl: data?.track?.audioUrl || item.audioUrl || '',
+        genre: 'Added',
+        isAdded: true,
+        addedBy: myIdentity,
+        addedAt: Date.now(),
+      }).catch(() => {});
+    }
     setAddingTrackKey(null);
     if (ok) {
       onRefreshLibrary();
@@ -275,6 +298,26 @@ export const MusicBrowserModal: React.FC<MusicBrowserModalProps> = ({
     if (!ok || !data?.track) {
       setCustomError(error || 'This link could not be verified or played.');
       return;
+    }
+
+    const uid = auth.currentUser?.uid;
+    if (roomId && uid) {
+      await saveRoomAddedTrack(roomId, uid, {
+        id: data.track.trackKey,
+        trackKey: data.track.trackKey,
+        provider: 'url',
+        externalId: null,
+        title: data.track.title,
+        artist: data.track.artist,
+        durationMs: data.track.durationMs,
+        albumArtUrl: data.track.albumArtUrl,
+        sourceType: 'stream',
+        audioUrl: data.track.audioUrl,
+        genre: 'Direct Link',
+        isAdded: true,
+        addedBy: myIdentity,
+        addedAt: Date.now(),
+      }).catch(() => {});
     }
 
     onRefreshLibrary();
@@ -501,6 +544,7 @@ export const MusicBrowserModal: React.FC<MusicBrowserModalProps> = ({
       {/* Tab 2: Voice Notes */}
       {activeTab === 'voice' && (
         <VoiceNotesTab
+          roomId={roomId}
           myIdentity={myIdentity}
           listenerNames={listenerNames}
           currentTrackId={currentTrackId}

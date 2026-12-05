@@ -1,0 +1,496 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile storing active room shortcut and saved room history for instant auto-rejoin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the user."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "User display name."
+        },
+        "activeRoomId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "Currently active permanent room ID for automatic rejoin on launch."
+        },
+        "activeRoomCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "Private room code of the active room used to re-hydrate the WebSocket sync bridge."
+        },
+        "activeSlot": {
+          "type": "string",
+          "enum": ["SAKSHAM", "HER", ""],
+          "description": "Listener seat in the active room."
+        },
+        "savedRoomIds": {
+          "type": "array",
+          "description": "Bounded list (max 10) of recent permanent room IDs for 1-tap rejoin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "activeRoomId", "activeRoomCode", "activeSlot", "savedRoomIds", "createdAt", "updatedAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Permanent private synchronized listening room for two people.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique room identifier matching the document ID."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase UID of the room creator."
+        },
+        "codeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 hex digest of the normalized room code."
+        },
+        "joinProofHash": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "description": "Empty on creation; partner must supply matching codeHash to join the open second seat."
+        },
+        "roomCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "description": "Room code visible only to room members for sharing and sync-bridge hydration."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Strictly bounded list (1 to 2) of Firebase UIDs belonging to this room."
+        },
+        "sakshamUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "Firebase UID assigned to the SAKSHAM (Him) seat, or empty string if unclaimed."
+        },
+        "herUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "Firebase UID assigned to the HER (Her) seat, or empty string if unclaimed."
+        },
+        "listenerNames": {
+          "type": "object",
+          "description": "Custom display names for SAKSHAM and HER seats."
+        },
+        "spotifyEnabled": {
+          "type": "boolean",
+          "description": "Whether Spotify Connect integration is enabled for this room."
+        },
+        "playbackMode": {
+          "type": "object",
+          "description": "Shuffle and repeat playback mode settings."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["roomId", "ownerUid", "codeHash", "joinProofHash", "roomCode", "memberUids", "sakshamUid", "herUid", "listenerNames", "spotifyEnabled", "playbackMode", "createdAt", "updatedAt"]
+    },
+    "RoomCodeIndex": {
+      "title": "RoomCodeIndex",
+      "description": "Non-enumerable lookup index mapping SHA-256 room code hashes to permanent room IDs.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target permanent room ID."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase UID of the room creator."
+        },
+        "creatorSlot": {
+          "type": "string",
+          "enum": ["SAKSHAM", "HER"],
+          "description": "Seat claimed by the room creator so the partner knows which seat is open."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["roomId", "ownerUid", "creatorSlot", "createdAt"]
+    },
+    "SharedNote": {
+      "title": "SharedNote",
+      "description": "A permanent shared note dedicated to a song or moment inside a room.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "author": {
+          "type": "string",
+          "enum": ["SAKSHAM", "HER"]
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2500
+        },
+        "trackTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 180
+        },
+        "clientTimestamp": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "author", "authorUid", "text", "trackTitle", "clientTimestamp", "createdAt"]
+    },
+    "CanvasStroke": {
+      "title": "CanvasStroke",
+      "description": "A persistent freehand drawing stroke on the shared room canvas.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "author": {
+          "type": "string",
+          "enum": ["SAKSHAM", "HER"]
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "color": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "width": {
+          "type": "number"
+        },
+        "points": {
+          "type": "array",
+          "description": "Bounded list (1 to 500) of normalized canvas coordinate maps."
+        },
+        "clientTimestamp": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "author", "authorUid", "color", "width", "points", "clientTimestamp", "createdAt"]
+    },
+    "AddedTrack": {
+      "title": "AddedTrack",
+      "description": "A custom track added to the room playlist.",
+      "type": "object",
+      "properties": {
+        "trackKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["jiosaavn", "url"]
+        },
+        "externalId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "artist": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "durationMs": {
+          "type": "integer"
+        },
+        "albumArtUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1024
+        },
+        "audioUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "genre": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "addedBy": {
+          "type": "string",
+          "enum": ["SAKSHAM", "HER"]
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["trackKey", "provider", "externalId", "title", "artist", "durationMs", "albumArtUrl", "audioUrl", "genre", "addedBy", "authorUid", "createdAt"]
+    },
+    "TrackLike": {
+      "title": "TrackLike",
+      "description": "A per-seat track like inside a room.",
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "string",
+          "enum": ["SAKSHAM", "HER"]
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trackKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "artist": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "durationMs": {
+          "type": "integer"
+        },
+        "albumArtUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1024
+        },
+        "likedAt": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["slot", "authorUid", "trackKey", "title", "artist", "durationMs", "albumArtUrl", "likedAt", "createdAt"]
+    },
+    "VoiceNote": {
+      "title": "VoiceNote",
+      "description": "Metadata for a permanent voice note stored inside a room.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trackKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "credit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "creditMode": {
+          "type": "string",
+          "enum": ["SAKSHAM", "HER", "BOTH", "CUSTOM"]
+        },
+        "uploadedBy": {
+          "type": "string",
+          "enum": ["SAKSHAM", "HER"]
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "durationMs": {
+          "type": "integer"
+        },
+        "audioMimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "audioSizeBytes": {
+          "type": "integer"
+        },
+        "chunkCount": {
+          "type": "integer"
+        },
+        "coverDataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120000
+        },
+        "createdAtMs": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "trackKey", "title", "credit", "creditMode", "uploadedBy", "authorUid", "durationMs", "audioMimeType", "audioSizeBytes", "chunkCount", "coverDataUrl", "createdAtMs", "createdAt"]
+    },
+    "VoiceNoteChunk": {
+      "title": "VoiceNoteChunk",
+      "description": "Ordered base64 audio payload chunk for a permanent voice note (max 450KB per chunk).",
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 450000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["index", "authorUid", "data", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile storing active room auto-rejoin metadata and saved rooms."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Permanent 2-person private music listening rooms."
+    },
+    "/roomCodes/{codeHash}": {
+      "schema": { "$ref": "#/entities/RoomCodeIndex" },
+      "description": "Non-enumerable lookup index from SHA-256 room code hash to permanent roomId."
+    },
+    "/rooms/{roomId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/SharedNote" },
+      "description": "Permanent shared notes for a room."
+    },
+    "/rooms/{roomId}/strokes/{strokeId}": {
+      "schema": { "$ref": "#/entities/CanvasStroke" },
+      "description": "Permanent canvas drawing strokes for a room."
+    },
+    "/rooms/{roomId}/addedTracks/{trackId}": {
+      "schema": { "$ref": "#/entities/AddedTrack" },
+      "description": "Permanent custom tracks added to a room playlist."
+    },
+    "/rooms/{roomId}/likes/{likeId}": {
+      "schema": { "$ref": "#/entities/TrackLike" },
+      "description": "Permanent per-seat track likes inside a room."
+    },
+    "/rooms/{roomId}/voiceNotes/{voiceNoteId}": {
+      "schema": { "$ref": "#/entities/VoiceNote" },
+      "description": "Permanent voice note metadata inside a room."
+    },
+    "/rooms/{roomId}/voiceNotes/{voiceNoteId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/VoiceNoteChunk" },
+      "description": "Permanent chunked voice note audio data inside a room."
+    }
+  }
+}

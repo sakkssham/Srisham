@@ -104,12 +104,13 @@ export function extractRawSessionToken(req: IncomingMessage): string | null {
 export function securityHeadersMiddleware(req: Request, res: Response, next: NextFunction): void {
   const csp = [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://www.gstatic.com https://accounts.google.com",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
-    "img-src 'self' data: blob: https://*.saavncdn.com https://i.scdn.co https://*.scdn.co",
+    "img-src 'self' data: blob: https://*.saavncdn.com https://i.scdn.co https://*.scdn.co https://lh3.googleusercontent.com https://*.googleusercontent.com",
     "media-src 'self' blob: https://*.saavncdn.com https:",
-    "connect-src 'self' ws: wss: https://accounts.spotify.com https://api.spotify.com",
+    "connect-src 'self' ws: wss: https://accounts.spotify.com https://api.spotify.com https://firestore.googleapis.com https://*.firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://apis.google.com https://*.googleapis.com https://*.firebaseapp.com https://*.firebaseio.com wss://*.firebaseio.com",
+    "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://apis.google.com",
     "worker-src 'self'",
     "manifest-src 'self'",
     "object-src 'none'",
@@ -117,7 +118,7 @@ export function securityHeadersMiddleware(req: Request, res: Response, next: Nex
   ].join('; ');
 
   res.setHeader('Content-Security-Policy', csp);
-  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Permissions-Policy', 'microphone=(self), camera=(), geolocation=()');
 

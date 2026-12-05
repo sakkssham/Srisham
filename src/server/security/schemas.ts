@@ -22,6 +22,20 @@ export const JoinRoomBodySchema = z.object({
   deviceName: z.string().trim().max(64).optional(),
 });
 
+export const SyncBridgeBodySchema = z.object({
+  roomId: z.string().trim().min(4).max(128).regex(/^[a-zA-Z0-9_-]+$/),
+  roomCode: z.string().trim().min(4).max(128),
+  slot: SlotSchema,
+  listenerNames: z
+    .object({
+      SAKSHAM: z.string().trim().min(1).max(32),
+      HER: z.string().trim().min(1).max(32),
+    })
+    .optional(),
+  spotifyEnabled: z.boolean().optional(),
+  deviceName: z.string().trim().max(64).optional(),
+});
+
 export const ChangeRoomCodeBodySchema = z.object({
   newCode: z.string().trim().min(16).max(128).optional(),
   signOutOtherDevices: z.boolean().optional(),
@@ -128,12 +142,20 @@ export const WsMutatePlaybackSchema = z.object({
     type: z.enum(['play', 'pause', 'seek', 'change_track']),
     positionMs: z.number().finite().min(0).max(86_400_000).optional(),
     trackKey: z.string().trim().min(3).max(256).optional(),
-    // Backwards-compatible ID fallback: server still resolves by ID/trackKey only, never trusting raw URLs!
+    // Server resolves built-in/jiosaavn/spotify tracks strictly by trackKey;
+    // cloud-stored voice notes (server constructs room-scoped firestore-voice:// URI)
+    // and SSRF-validated https stream URLs can pass bounded metadata after container restarts.
     track: z
       .object({
         id: z.string().trim().min(1).max(200),
         sourceType: z.enum(['test', 'spotify', 'stream', 'voice']).optional(),
         spotifyUri: z.string().trim().max(200).optional(),
+        title: z.string().trim().min(1).max(160).optional(),
+        artist: z.string().trim().min(1).max(160).optional(),
+        durationMs: z.number().int().min(500).max(86_400_000).optional(),
+        audioUrl: z.string().trim().max(1024).optional(),
+        albumArtUrl: z.string().trim().max(1024).optional(),
+        voiceNoteId: z.string().trim().max(120).optional(),
       })
       .optional(),
   }),

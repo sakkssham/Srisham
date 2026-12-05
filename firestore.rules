@@ -1,0 +1,437 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ========================
+    // GLOBAL PRIMITIVES
+    // ========================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCodeHash(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidSlot(slot) {
+      return slot is string && (slot == 'SAKSHAM' || slot == 'HER');
+    }
+
+    function isRoomMember(roomId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/rooms/$(roomId))
+        && request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids;
+    }
+
+    function isRoomOwner(roomId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/rooms/$(roomId))
+        && get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerUid == request.auth.uid;
+    }
+
+    // ========================
+    // VALIDATION BLUEPRINTS
+    // ========================
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'activeRoomId', 'activeRoomCode', 'activeSlot', 'savedRoomIds', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'activeRoomId', 'activeRoomCode', 'activeSlot', 'savedRoomIds', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() <= 80
+        && data.activeRoomId is string && data.activeRoomId.size() <= 128
+        && data.activeRoomCode is string && data.activeRoomCode.size() <= 128
+        && data.activeSlot is string && (data.activeSlot == '' || data.activeSlot == 'SAKSHAM' || data.activeSlot == 'HER')
+        && data.savedRoomIds is list && data.savedRoomIds.size() <= 10
+        && (data.savedRoomIds.size() == 0 || (data.savedRoomIds[0] is string && data.savedRoomIds[0].size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll([
+          'roomId', 'ownerUid', 'codeHash', 'joinProofHash', 'roomCode', 'memberUids',
+          'sakshamUid', 'herUid', 'listenerNames', 'spotifyEnabled',
+          'playbackMode', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId', 'ownerUid', 'codeHash', 'joinProofHash', 'roomCode', 'memberUids',
+          'sakshamUid', 'herUid', 'listenerNames', 'spotifyEnabled',
+          'playbackMode', 'createdAt', 'updatedAt'
+        ])
+        && data.roomId is string && data.roomId == roomId && isValidId(data.roomId)
+        && data.ownerUid is string && isValidId(data.ownerUid)
+        && isValidCodeHash(data.codeHash)
+        && data.joinProofHash is string && (data.joinProofHash == '' || isValidCodeHash(data.joinProofHash))
+        && data.roomCode is string && data.roomCode.size() >= 4 && data.roomCode.size() <= 128
+        && data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 2
+        && data.memberUids[0] is string && isValidId(data.memberUids[0])
+        && (data.memberUids.size() == 1 || (data.memberUids[1] is string && isValidId(data.memberUids[1])))
+        && data.sakshamUid is string && data.sakshamUid.size() <= 128
+        && data.herUid is string && data.herUid.size() <= 128
+        && data.listenerNames is map
+        && data.listenerNames.keys().hasAll(['SAKSHAM', 'HER'])
+        && data.listenerNames.keys().hasOnly(['SAKSHAM', 'HER'])
+        && data.listenerNames.SAKSHAM is string && data.listenerNames.SAKSHAM.size() >= 1 && data.listenerNames.SAKSHAM.size() <= 32
+        && data.listenerNames.HER is string && data.listenerNames.HER.size() >= 1 && data.listenerNames.HER.size() <= 32
+        && data.spotifyEnabled is bool
+        && data.playbackMode is map
+        && data.playbackMode.keys().hasAll(['shuffle', 'repeat'])
+        && data.playbackMode.keys().hasOnly(['shuffle', 'repeat'])
+        && data.playbackMode.shuffle is bool
+        && data.playbackMode.repeat is string && (data.playbackMode.repeat == 'off' || data.playbackMode.repeat == 'all' || data.playbackMode.repeat == 'one')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomCodeIndex(data) {
+      return data.keys().hasAll(['roomId', 'ownerUid', 'creatorSlot', 'createdAt'])
+        && data.keys().hasOnly(['roomId', 'ownerUid', 'creatorSlot', 'createdAt'])
+        && isValidId(data.roomId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && isValidSlot(data.creatorSlot)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSharedNote(data, noteId) {
+      return data.keys().hasAll(['id', 'author', 'authorUid', 'text', 'trackTitle', 'clientTimestamp', 'createdAt'])
+        && data.keys().hasOnly(['id', 'author', 'authorUid', 'text', 'trackTitle', 'clientTimestamp', 'createdAt'])
+        && data.id is string && data.id == noteId && isValidId(data.id)
+        && isValidSlot(data.author)
+        && data.authorUid is string && data.authorUid == request.auth.uid && isValidId(data.authorUid)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2500
+        && data.trackTitle is string && data.trackTitle.size() <= 180
+        && data.clientTimestamp is int
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCanvasStroke(data, strokeId) {
+      return data.keys().hasAll(['id', 'author', 'authorUid', 'color', 'width', 'points', 'clientTimestamp', 'createdAt'])
+        && data.keys().hasOnly(['id', 'author', 'authorUid', 'color', 'width', 'points', 'clientTimestamp', 'createdAt'])
+        && data.id is string && data.id == strokeId && isValidId(data.id)
+        && isValidSlot(data.author)
+        && data.authorUid is string && data.authorUid == request.auth.uid && isValidId(data.authorUid)
+        && data.color is string && data.color.size() >= 1 && data.color.size() <= 32
+        && data.width is number && data.width >= 1 && data.width <= 40
+        && data.points is list && data.points.size() >= 1 && data.points.size() <= 500
+        && data.points[0] is map
+        && data.clientTimestamp is int
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAddedTrack(data) {
+      return data.keys().hasAll([
+          'trackKey', 'provider', 'externalId', 'title', 'artist', 'durationMs',
+          'albumArtUrl', 'audioUrl', 'genre', 'addedBy', 'authorUid', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'trackKey', 'provider', 'externalId', 'title', 'artist', 'durationMs',
+          'albumArtUrl', 'audioUrl', 'genre', 'addedBy', 'authorUid', 'createdAt'
+        ])
+        && data.trackKey is string && data.trackKey.size() >= 1 && data.trackKey.size() <= 180
+        && data.provider is string && (data.provider == 'jiosaavn' || data.provider == 'url')
+        && data.externalId is string && data.externalId.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 200
+        && data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 86400000
+        && data.albumArtUrl is string && data.albumArtUrl.size() <= 1024
+        && data.audioUrl is string && data.audioUrl.size() >= 1 && data.audioUrl.size() <= 2048
+        && data.genre is string && data.genre.size() <= 64
+        && isValidSlot(data.addedBy)
+        && data.authorUid is string && data.authorUid == request.auth.uid && isValidId(data.authorUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTrackLike(data) {
+      return data.keys().hasAll(['slot', 'authorUid', 'trackKey', 'title', 'artist', 'durationMs', 'albumArtUrl', 'likedAt', 'createdAt'])
+        && data.keys().hasOnly(['slot', 'authorUid', 'trackKey', 'title', 'artist', 'durationMs', 'albumArtUrl', 'likedAt', 'createdAt'])
+        && isValidSlot(data.slot)
+        && data.authorUid is string && data.authorUid == request.auth.uid && isValidId(data.authorUid)
+        && data.trackKey is string && data.trackKey.size() >= 1 && data.trackKey.size() <= 180
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 200
+        && data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 86400000
+        && data.albumArtUrl is string && data.albumArtUrl.size() <= 1024
+        && data.likedAt is int
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVoiceNote(data, voiceNoteId) {
+      return data.keys().hasAll([
+          'id', 'trackKey', 'title', 'credit', 'creditMode', 'uploadedBy',
+          'authorUid', 'durationMs', 'audioMimeType', 'audioSizeBytes',
+          'chunkCount', 'coverDataUrl', 'createdAtMs', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'trackKey', 'title', 'credit', 'creditMode', 'uploadedBy',
+          'authorUid', 'durationMs', 'audioMimeType', 'audioSizeBytes',
+          'chunkCount', 'coverDataUrl', 'createdAtMs', 'createdAt'
+        ])
+        && data.id is string && data.id == voiceNoteId && isValidId(data.id)
+        && data.trackKey is string && data.trackKey.size() >= 1 && data.trackKey.size() <= 180
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.credit is string && data.credit.size() >= 1 && data.credit.size() <= 100
+        && data.creditMode is string && (data.creditMode == 'SAKSHAM' || data.creditMode == 'HER' || data.creditMode == 'BOTH' || data.creditMode == 'CUSTOM')
+        && isValidSlot(data.uploadedBy)
+        && data.authorUid is string && data.authorUid == request.auth.uid && isValidId(data.authorUid)
+        && data.durationMs is int && data.durationMs >= 1 && data.durationMs <= 360000
+        && data.audioMimeType is string && data.audioMimeType.size() >= 1 && data.audioMimeType.size() <= 80
+        && data.audioSizeBytes is int && data.audioSizeBytes >= 1 && data.audioSizeBytes <= 5242880
+        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 16
+        && data.coverDataUrl is string && data.coverDataUrl.size() <= 120000
+        && data.createdAtMs is int
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVoiceNoteChunk(data) {
+      return data.keys().hasAll(['index', 'authorUid', 'data', 'createdAt'])
+        && data.keys().hasOnly(['index', 'authorUid', 'data', 'createdAt'])
+        && data.index is int && data.index >= 0 && data.index < 16
+        && data.authorUid is string && data.authorUid == request.auth.uid && isValidId(data.authorUid)
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 450000
+        && data.createdAt is timestamp;
+    }
+
+    // ========================
+    // USERS (Owner-only private profile)
+    // ========================
+    match /users/{userId} {
+      allow list: if false;
+      allow get: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'activeRoomId', 'activeRoomCode', 'activeSlot', 'savedRoomIds', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // ========================
+    // ROOM CODE LOOKUP INDEX
+    // ========================
+    match /roomCodes/{codeHash} {
+      allow list: if false;
+      allow get: if isVerifiedUser() && isValidCodeHash(codeHash);
+      allow create: if isVerifiedUser()
+        && isValidCodeHash(codeHash)
+        && isValidRoomCodeIndex(incoming())
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/rooms/$(incoming().roomId));
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidCodeHash(codeHash)
+        && existing().ownerUid == request.auth.uid;
+    }
+
+    // ========================
+    // PERMANENT ROOMS
+    // ========================
+    match /rooms/{roomId} {
+      allow get: if isVerifiedUser()
+        && isValidId(roomId)
+        && request.auth.uid in existing().memberUids;
+
+      allow list: if isVerifiedUser()
+        && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().joinProofHash == ''
+        && incoming().memberUids.size() == 1
+        && incoming().memberUids[0] == request.auth.uid
+        && (incoming().sakshamUid == request.auth.uid || incoming().herUid == request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().roomId == existing().roomId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Partner joins open 2nd slot with cryptographic proof of knowing codeHash
+          (
+            !(request.auth.uid in existing().memberUids)
+            && existing().memberUids.size() < 2
+            && existing().joinProofHash == ''
+            && incoming().joinProofHash == existing().codeHash
+            && incoming().memberUids.size() == 2
+            && incoming().memberUids[0] == existing().memberUids[0]
+            && incoming().memberUids[1] == request.auth.uid
+            && incoming().codeHash == existing().codeHash
+            && incoming().roomCode == existing().roomCode
+            && (
+              (existing().sakshamUid == '' && incoming().sakshamUid == request.auth.uid && incoming().herUid == existing().herUid)
+              || (existing().herUid == '' && incoming().herUid == request.auth.uid && incoming().sakshamUid == existing().sakshamUid)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'sakshamUid', 'herUid', 'joinProofHash', 'updatedAt'])
+          )
+          ||
+          // Action 2: Existing member updates listener names, spotifyEnabled, or playbackMode
+          (
+            request.auth.uid in existing().memberUids
+            && incoming().memberUids == existing().memberUids
+            && incoming().codeHash == existing().codeHash
+            && incoming().joinProofHash == existing().joinProofHash
+            && incoming().roomCode == existing().roomCode
+            && incoming().sakshamUid == existing().sakshamUid
+            && incoming().herUid == existing().herUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['listenerNames', 'spotifyEnabled', 'playbackMode', 'updatedAt'])
+          )
+          ||
+          // Action 3: Room owner rotates room code
+          (
+            existing().ownerUid == request.auth.uid
+            && incoming().memberUids == existing().memberUids
+            && incoming().sakshamUid == existing().sakshamUid
+            && incoming().herUid == existing().herUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['codeHash', 'joinProofHash', 'roomCode', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(roomId)
+        && existing().ownerUid == request.auth.uid;
+
+      // ------------------------
+      // SUBCOLLECTION: SHARED NOTES
+      // ------------------------
+      match /notes/{noteId} {
+        allow get: if isValidId(roomId) && isValidId(noteId) && isRoomMember(roomId);
+        allow list: if isValidId(roomId) && isRoomMember(roomId);
+        allow create: if isValidId(roomId)
+          && isValidId(noteId)
+          && isVerifiedUser()
+          && isValidSharedNote(incoming(), noteId)
+          && incoming().createdAt == request.time
+          && isRoomMember(roomId);
+        allow update: if false;
+        allow delete: if isValidId(roomId) && isValidId(noteId) && isRoomMember(roomId);
+      }
+
+      // ------------------------
+      // SUBCOLLECTION: CANVAS STROKES
+      // ------------------------
+      match /strokes/{strokeId} {
+        allow get: if isValidId(roomId) && isValidId(strokeId) && isRoomMember(roomId);
+        allow list: if isValidId(roomId) && isRoomMember(roomId);
+        allow create: if isValidId(roomId)
+          && isValidId(strokeId)
+          && isVerifiedUser()
+          && isValidCanvasStroke(incoming(), strokeId)
+          && incoming().createdAt == request.time
+          && isRoomMember(roomId);
+        allow update: if false;
+        allow delete: if isValidId(roomId) && isValidId(strokeId) && isRoomMember(roomId);
+      }
+
+      // ------------------------
+      // SUBCOLLECTION: ADDED PLAYLIST TRACKS
+      // ------------------------
+      match /addedTracks/{trackId} {
+        allow get: if isValidId(roomId) && isValidId(trackId) && isRoomMember(roomId);
+        allow list: if isValidId(roomId) && isRoomMember(roomId);
+        allow create: if isValidId(roomId)
+          && isValidId(trackId)
+          && isVerifiedUser()
+          && isValidAddedTrack(incoming())
+          && incoming().createdAt == request.time
+          && isRoomMember(roomId);
+        allow update: if false;
+        allow delete: if isValidId(roomId) && isValidId(trackId) && isRoomMember(roomId);
+      }
+
+      // ------------------------
+      // SUBCOLLECTION: TRACK LIKES
+      // ------------------------
+      match /likes/{likeId} {
+        allow get: if isValidId(roomId) && isValidId(likeId) && isRoomMember(roomId);
+        allow list: if isValidId(roomId) && isRoomMember(roomId);
+        allow create: if isValidId(roomId)
+          && isValidId(likeId)
+          && isVerifiedUser()
+          && isValidTrackLike(incoming())
+          && incoming().createdAt == request.time
+          && isRoomMember(roomId);
+        allow update: if false;
+        allow delete: if isValidId(roomId)
+          && isValidId(likeId)
+          && isRoomMember(roomId)
+          && (existing().authorUid == request.auth.uid || isRoomOwner(roomId));
+      }
+
+      // ------------------------
+      // SUBCOLLECTION: VOICE NOTES
+      // ------------------------
+      match /voiceNotes/{voiceNoteId} {
+        allow get: if isValidId(roomId) && isValidId(voiceNoteId) && isRoomMember(roomId);
+        allow list: if isValidId(roomId) && isRoomMember(roomId);
+        allow create: if isValidId(roomId)
+          && isValidId(voiceNoteId)
+          && isVerifiedUser()
+          && isValidVoiceNote(incoming(), voiceNoteId)
+          && incoming().createdAt == request.time
+          && isRoomMember(roomId);
+        allow update: if false;
+        allow delete: if isValidId(roomId) && isValidId(voiceNoteId) && isRoomMember(roomId);
+
+        match /chunks/{chunkId} {
+          allow get: if isValidId(roomId) && isValidId(voiceNoteId) && isValidId(chunkId) && isRoomMember(roomId);
+          allow list: if isValidId(roomId) && isValidId(voiceNoteId) && isRoomMember(roomId);
+          allow create: if isValidId(roomId)
+            && isValidId(voiceNoteId)
+            && isValidId(chunkId)
+            && isVerifiedUser()
+            && isValidVoiceNoteChunk(incoming())
+            && incoming().createdAt == request.time
+            && isRoomMember(roomId)
+            && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/voiceNotes/$(voiceNoteId));
+          allow update: if false;
+          allow delete: if isValidId(roomId) && isValidId(voiceNoteId) && isValidId(chunkId) && isRoomMember(roomId);
+        }
+      }
+    }
+  }
+}

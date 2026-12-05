@@ -32,6 +32,7 @@ import {
   DeleteRoomBodySchema,
   ExchangeInviteBodySchema,
   JoinRoomBodySchema,
+  SyncBridgeBodySchema,
   UpdateRoomSettingsBodySchema,
 } from '../security/schemas.js';
 import {
@@ -239,6 +240,101 @@ export function createRoomsRouter(
       success: true,
       roomId: room.id,
       slot: targetSlot,
+      deviceId,
+      sessionToken,
+      listenerNames: room.listenerNames,
+      spotifyEnabled: room.spotifyEnabled,
+    });
+  });
+
+  // Hydrate or reconnect a permanent Firestore room on the real-time WebSocket sync server.
+  // Ensures both partners automatically reconnect to the exact same roomId even after Cloud Run scales to zero.
+  router.post('/sync-bridge', (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    const check = roomJoinLimiter.check(ip);
+    if (!check.allowed) {
+      res.status(429).json({
+        error: `Too many requests. Try again in ${check.retryAfterSec}s.`,
+        retryAfterSec: check.retryAfterSec,
+      });
+      return;
+    }
+
+    const parsed = SyncBridgeBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid room sync bridge payload' });
+      return;
+    }
+
+    const storage = getStorage();
+    const { roomId, roomCode, slot, listenerNames, spotifyEnabled, deviceName } = parsed.data;
+    const codeHash = hmacRoomCode(roomCode);
+    const now = Date.now();
+
+    let room = storage.getRoomById(roomId);
+    let hydrated = false;
+
+    if (room) {
+      if (!timingSafeEqualStr(room.codeHash, codeHash)) {
+        const fail = roomJoinLimiter.recordFailure(ip);
+        res.status(fail.locked ? 429 : 401).json({
+          error: fail.locked
+            ? `Room verification failed. Locked for ${fail.retryAfterSec}s.`
+            : 'Room code mismatch for this room.',
+        });
+        return;
+      }
+      roomJoinLimiter.recordSuccess(ip);
+      if (listenerNames) {
+        storage.updateListenerNames(room.id, listenerNames);
+        room = { ...room, listenerNames };
+      }
+    } else {
+      roomJoinLimiter.recordSuccess(ip);
+      room = storage.createRoom({
+        id: roomId,
+        codeHash,
+        codeEncrypted: encryptSecret(roomCode),
+        createdAt: now,
+        spotifyEnabled: spotifyEnabled ?? spotifyService.isConfigured(),
+        listenerNames: listenerNames || { SAKSHAM: 'Him', HER: 'Her' },
+        lastActive: { SAKSHAM: slot === 'SAKSHAM' ? now : null, HER: slot === 'HER' ? now : null },
+        sessionState: { ...INITIAL_SESSION_STATE, serverTime: now },
+        playbackMode: { shuffle: false, repeat: 'off' },
+      });
+      hydrated = true;
+    }
+
+    // Replace any stale device entry for this slot on seamless rejoin
+    const existingDevices = storage.listDevices(room.id).filter((d) => d.slot === slot);
+    if (existingDevices.length > 0) {
+      const syncServer = getSyncServer();
+      for (const old of existingDevices) {
+        syncServer?.disconnectDevice(room.id, old.id, 'Reconnected from device');
+      }
+      storage.removeDevicesInSlot(room.id, slot);
+    }
+
+    const deviceId = generateId('dev');
+    const cleanDeviceName = (deviceName || defaultDeviceName(req, slot)).slice(0, 64);
+    storage.upsertDevice({
+      id: deviceId,
+      roomId: room.id,
+      slot,
+      deviceName: cleanDeviceName,
+      createdAt: now,
+      lastSeenAt: now,
+    });
+    storage.updateLastActive(room.id, slot, now);
+
+    const sessionToken = signSessionToken(room.id, slot, deviceId, now);
+    setSessionCookie(req, res, sessionToken);
+
+    res.json({
+      success: true,
+      hydrated,
+      roomId: room.id,
+      slot,
       deviceId,
       sessionToken,
       listenerNames: room.listenerNames,

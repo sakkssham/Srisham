@@ -36,6 +36,14 @@ import { ListenerNamesModal } from './ListenerNamesModal.js';
 import { LiquidGlassSheet } from './ui/LiquidGlassSheet.js';
 import { apiFetch, apiJson } from '../lib/api-client.js';
 import { evaluateRoomCodeStrength, generateRoomCode } from '../lib/room-codes.js';
+import { auth } from '../lib/firebase.js';
+import {
+  clearUserActiveRoom,
+  deletePermanentRoom,
+  PermanentRoomDoc,
+  rotatePermanentRoomCode,
+  updatePermanentRoomSettings,
+} from '../lib/firestore-rooms.js';
 
 interface RoomDeviceItem {
   id: string;
@@ -61,6 +69,10 @@ interface RoomMeSummary {
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  roomId?: string | null;
+  roomCode?: string;
+  permanentRoom?: PermanentRoomDoc | null;
+  onPermanentRoomUpdated?: (next: PermanentRoomDoc) => void;
   myIdentity: UserIdentity;
   onResetSession: () => void;
   onOpenCustomization?: () => void;
@@ -83,6 +95,10 @@ function formatMb(bytes: number): string {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
+  roomId,
+  roomCode: initialRoomCode,
+  permanentRoom,
+  onPermanentRoomUpdated,
   myIdentity,
   onResetSession,
   onOpenCustomization,
@@ -168,7 +184,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleCopyCode = async () => {
-    let code = revealedCode;
+    let code = revealedCode || initialRoomCode || permanentRoom?.roomCode || null;
     if (!code) {
       const { ok, data } = await apiJson<RoomMeSummary>('/api/rooms/me?reveal=1');
       if (ok && data.roomCode) {
@@ -213,6 +229,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setIsBusy(true);
     setRoomError(null);
     try {
+      const uid = auth.currentUser?.uid;
+      if (permanentRoom && uid) {
+        const rotated = await rotatePermanentRoomCode(permanentRoom, candidate, uid);
+        onPermanentRoomUpdated?.({
+          ...permanentRoom,
+          codeHash: rotated.codeHash,
+          roomCode: rotated.roomCode,
+        });
+      }
       const { ok, data } = await apiJson('/api/rooms/code', {
         method: 'POST',
         body: JSON.stringify({
@@ -226,9 +251,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setNewCodeDraft('');
         setRoomNotice('Room code updated. All room data was preserved.');
         await fetchRoomInfo(false);
+      } else if (permanentRoom && uid) {
+        setRevealedCode(candidate);
+        setShowChangeCode(false);
+        setNewCodeDraft('');
+        setRoomNotice('Room code updated permanently.');
       } else {
         setRoomError(data.error || 'Could not change room code');
       }
+    } catch (err) {
+      setRoomError(err instanceof Error ? err.message : 'Could not change room code');
     } finally {
       setIsBusy(false);
     }
@@ -258,11 +290,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleToggleSpotifyEnabled = async (next: boolean) => {
+    if (roomId && auth.currentUser?.uid) {
+      await updatePermanentRoomSettings(roomId, { spotifyEnabled: next }).catch(() => {});
+    }
     const { ok } = await apiJson('/api/rooms/settings', {
       method: 'PATCH',
       body: JSON.stringify({ spotifyEnabled: next }),
     });
-    if (ok) {
+    if (ok || roomId) {
       setRoomInfo((prev) => (prev ? { ...prev, spotifyEnabled: next } : prev));
     }
   };
@@ -294,6 +329,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleLeaveRoom = async () => {
+    const uid = auth.currentUser?.uid;
+    if (uid) {
+      await clearUserActiveRoom(uid).catch(() => {});
+    }
     await apiJson('/api/rooms/leave', { method: 'POST' }).catch(() => {});
     onResetSession();
     onClose();
@@ -304,16 +343,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setIsBusy(true);
     setRoomError(null);
     try {
+      const uid = auth.currentUser?.uid;
+      if (roomId && uid) {
+        await deletePermanentRoom(roomId, uid);
+      }
       const { ok, data } = await apiJson('/api/rooms', {
         method: 'DELETE',
         body: JSON.stringify({ confirmation: 'DELETE ROOM' }),
       });
-      if (ok) {
+      if (ok || (roomId && uid)) {
         onResetSession();
         onClose();
       } else {
         setRoomError(data.error || 'Could not delete room');
       }
+    } catch (err) {
+      setRoomError(err instanceof Error ? err.message : 'Could not delete room');
     } finally {
       setIsBusy(false);
     }
@@ -804,21 +849,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span>Leave room on this device</span>
               </button>
             ) : (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setConfirmLeave(false)}
-                  className="glass-press flex-1 py-3 min-h-[44px] rounded-full bg-white/[0.05] text-[12px] font-medium text-white/75 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLeaveRoom}
-                  className="glass-press flex-1 py-3 min-h-[44px] rounded-full bg-white/[0.14] text-[12px] font-medium text-white/94 cursor-pointer"
-                >
-                  Confirm leave
-                </button>
+              <div className="liquid-glass-inner p-3.5 rounded-[20px] space-y-2.5">
+                <p className="text-[12px] text-white/70 leading-relaxed text-center">
+                  Your room, voice notes, and notes stay permanently saved. You can rejoin in one tap anytime.
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmLeave(false)}
+                    className="glass-press flex-1 py-2.5 min-h-[42px] rounded-full bg-white/[0.05] text-[12px] font-medium text-white/75 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLeaveRoom}
+                    className="glass-press flex-1 py-2.5 min-h-[42px] rounded-full bg-white/[0.14] text-[12px] font-medium text-white/94 cursor-pointer"
+                  >
+                    Leave room
+                  </button>
+                </div>
               </div>
             )}
 
