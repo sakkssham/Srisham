@@ -103,6 +103,8 @@ export const SharedNotesDrawer: React.FC<SharedNotesDrawerProps> = ({
     }
   };
 
+  const [confirmClear, setConfirmClear] = useState<boolean>(false);
+
   const subtitle =
     notes.length === 0
       ? 'This session only'
@@ -110,13 +112,35 @@ export const SharedNotesDrawer: React.FC<SharedNotesDrawerProps> = ({
 
   const headerActions =
     notes.length > 0 ? (
-      <button
-        type="button"
-        onClick={onClearNotes}
-        className="liquid-glass-inner glass-press min-h-[38px] px-3.5 rounded-full text-[12px] font-medium text-white/70 hover:text-white/95 transition-colors cursor-pointer whitespace-nowrap"
-      >
-        Clear
-      </button>
+      confirmClear ? (
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setConfirmClear(false)}
+            className="liquid-glass-inner glass-press min-h-[38px] px-3 rounded-full text-[12px] font-medium text-white/70 hover:text-white cursor-pointer whitespace-nowrap"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmClear(false);
+              onClearNotes();
+            }}
+            className="glass-press min-h-[38px] px-3.5 rounded-full bg-rose-500/30 text-[12px] font-medium text-rose-100 cursor-pointer whitespace-nowrap"
+          >
+            Clear all
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setConfirmClear(true)}
+          className="liquid-glass-inner glass-press min-h-[38px] px-3.5 rounded-full text-[12px] font-medium text-white/70 hover:text-white/95 transition-colors cursor-pointer whitespace-nowrap"
+        >
+          Clear
+        </button>
+      )
     ) : null;
 
   const footer = (

@@ -17,13 +17,13 @@ import {
   LogOut,
   Copy,
   Check,
-  Settings2,
   Play,
-  KeyRound,
   Radio,
+  ShieldCheck,
 } from 'lucide-react';
 import { generateRandomString, generateCodeChallenge } from '../lib/pkce.js';
 import { LiquidGlassSheet } from './ui/LiquidGlassSheet.js';
+import { apiJson } from '../lib/api-client.js';
 
 interface SpotifyManagerModalProps {
   isOpen: boolean;
@@ -49,41 +49,29 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
   const [isConnecting, setIsConnecting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
-
-  const [showConfig, setShowConfig] = useState(false);
-  const [customClientId, setCustomClientId] = useState('');
-  const [customClientSecret, setCustomClientSecret] = useState('');
-  const [savingConfig, setSavingConfig] = useState(false);
   const [copiedRedirect, setCopiedRedirect] = useState(false);
 
-  const redirectUri = typeof window !== 'undefined' ? `${window.location.origin}/auth/spotify/callback` : '';
+  const redirectUri =
+    typeof window !== 'undefined' ? `${window.location.origin}/auth/spotify/callback` : '';
 
   const fetchStatus = async () => {
     try {
-      const res = await fetch('/api/spotify/status');
-      const data = await res.json();
-      setSpotifyStatus(data);
-      if (data.clientId && !customClientId) {
-        setCustomClientId(data.clientId);
-      }
-    } catch (e) {
-      console.warn('Failed to fetch Spotify status:', e);
-    }
+      const { ok, data } = await apiJson('/api/spotify/status');
+      if (ok) setSpotifyStatus(data);
+    } catch {}
   };
 
   const fetchDevices = async () => {
     setLoadingDevices(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(`/api/spotify/devices?identity=${myIdentity}`);
-      const data = await res.json();
-      if (res.ok) {
+      const { ok, data } = await apiJson('/api/spotify/devices');
+      if (ok) {
         setDevices(data.devices || []);
       } else if (spotifyStatus?.users?.[myIdentity]?.connected) {
         setErrorMsg(data.error || 'Could not fetch Spotify devices');
       }
-    } catch (e: any) {
-      console.warn('Failed connecting to server for devices:', e);
+    } catch {
     } finally {
       setLoadingDevices(false);
     }
@@ -91,26 +79,19 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      fetchStatus();
-      fetchDevices();
+      void fetchStatus();
+      void fetchDevices();
     }
   }, [isOpen, myIdentity]);
 
   useEffect(() => {
     const handleMessage = async (event: MessageEvent) => {
-      const origin = event.origin;
-      if (
-        origin !== window.location.origin &&
-        !origin.endsWith('.run.app') &&
-        !origin.includes('localhost')
-      ) {
-        return;
-      }
+      if (event.origin !== window.location.origin) return;
 
       if (event.data?.type === 'SPOTIFY_AUTH_CALLBACK') {
         const { code, state, error } = event.data;
         if (error) {
-          setErrorMsg(`Spotify authorization failed: ${error}`);
+          setErrorMsg(`Spotify authorization cancelled: ${error}`);
           setIsConnecting(false);
           return;
         }
@@ -119,21 +100,19 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
           setIsConnecting(true);
           setErrorMsg(null);
           try {
-            const callbackRes = await fetch('/api/spotify/callback', {
+            const { ok, data } = await apiJson('/api/spotify/callback', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ code, state, redirectUri }),
             });
-            const callbackData = await callbackRes.json();
-            if (callbackRes.ok && callbackData.success) {
-              setSuccessNotice(`Spotify connected as ${callbackData.displayName || myIdentity}!`);
+            if (ok && data.success) {
+              setSuccessNotice(`Spotify connected as ${data.displayName || myIdentity}!`);
               await fetchStatus();
               await fetchDevices();
             } else {
-              setErrorMsg(callbackData.error || 'Failed exchanging Spotify token');
+              setErrorMsg(data.error || 'Failed exchanging Spotify authorization');
             }
-          } catch (err: any) {
-            setErrorMsg(err.message || 'Error connecting to Spotify');
+          } catch {
+            setErrorMsg('Error connecting to Spotify');
           } finally {
             setIsConnecting(false);
           }
@@ -151,51 +130,20 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
   const partnerIdentity: UserIdentity = myIdentity === 'SAKSHAM' ? 'HER' : 'SAKSHAM';
   const partnerUserData = spotifyStatus?.users?.[partnerIdentity];
   const isConnected = Boolean(myUserData?.connected);
-  const isConfigured = Boolean(spotifyStatus?.configured);
+  const isConfigured = Boolean(spotifyStatus?.configured && spotifyStatus?.clientId);
 
   const handleCopyRedirect = () => {
-    navigator.clipboard.writeText(redirectUri);
-    setCopiedRedirect(true);
-    setTimeout(() => setCopiedRedirect(false), 2000);
-  };
-
-  const handleSaveConfig = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customClientId.trim()) {
-      setErrorMsg('Please enter a valid Spotify Client ID');
-      return;
-    }
-
-    setSavingConfig(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetch('/api/spotify/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          clientId: customClientId.trim(),
-          clientSecret: customClientSecret.trim() || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setSuccessNotice('Spotify Client ID saved successfully!');
-        setShowConfig(false);
-        fetchStatus();
-      } else {
-        setErrorMsg(data.error || 'Failed saving configuration');
-      }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed connecting to server');
-    } finally {
-      setSavingConfig(false);
-    }
+    navigator.clipboard.writeText(redirectUri).then(() => {
+      setCopiedRedirect(true);
+      setTimeout(() => setCopiedRedirect(false), 2000);
+    });
   };
 
   const handleStartOAuth = async () => {
     if (!isConfigured) {
-      setShowConfig(true);
-      setErrorMsg('Please configure your Spotify Client ID first (free at developer.spotify.com).');
+      setErrorMsg(
+        'Spotify is not configured on this server yet. Set SPOTIFY_CLIENT_ID in the server environment.'
+      );
       return;
     }
 
@@ -208,17 +156,20 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
       const challenge = await generateCodeChallenge(verifier);
       const state = generateRandomString(32);
 
-      await fetch('/api/spotify/pkce/register', {
+      const { ok, data } = await apiJson('/api/spotify/pkce/register', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ state, verifier, identity: myIdentity }),
+        body: JSON.stringify({ state, verifier }),
       });
+      if (!ok) {
+        setErrorMsg(data.error || 'Could not initialize Spotify PKCE flow');
+        setIsConnecting(false);
+        return;
+      }
 
       const scopes = [
         'user-read-playback-state',
         'user-modify-playback-state',
         'user-read-currently-playing',
-        'streaming',
       ].join(' ');
 
       const authUrl = `https://accounts.spotify.com/authorize?client_id=${encodeURIComponent(
@@ -236,62 +187,45 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
       );
 
       if (!authWindow) {
-        setErrorMsg('Pop-up was blocked. Please allow popups for this site to log in with Spotify.');
+        setErrorMsg('Pop-up was blocked. Allow pop-ups for this site to connect Spotify.');
         setIsConnecting(false);
       }
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed starting Spotify authorization');
+    } catch {
+      setErrorMsg('Failed starting Spotify authorization');
       setIsConnecting(false);
     }
   };
 
   const handleSelectDevice = async (deviceId: string, deviceName: string) => {
-    try {
-      const res = await fetch('/api/spotify/device', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identity: myIdentity, deviceId, deviceName }),
-      });
-      if (res.ok) {
-        fetchStatus();
-        fetchDevices();
-      }
-    } catch (e) {
-      console.warn('Failed selecting device:', e);
+    const { ok } = await apiJson('/api/spotify/device', {
+      method: 'POST',
+      body: JSON.stringify({ deviceId, deviceName }),
+    });
+    if (ok) {
+      void fetchStatus();
+      void fetchDevices();
     }
   };
 
   const handleDisconnect = async () => {
-    try {
-      await fetch('/api/spotify/disconnect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identity: myIdentity }),
-      });
-      fetchStatus();
-    } catch (e) {
-      console.warn('Failed disconnecting Spotify:', e);
-    }
+    await apiJson('/api/spotify/disconnect', { method: 'POST' });
+    void fetchStatus();
   };
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
-
     setIsSearching(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(
-        `/api/spotify/search?identity=${myIdentity}&q=${encodeURIComponent(searchQuery)}`
+      const { ok, data } = await apiJson(
+        `/api/spotify/search?q=${encodeURIComponent(searchQuery.trim())}`
       );
-      const data = await res.json();
-      if (res.ok) {
+      if (ok) {
         setSearchResults(data.tracks || []);
       } else {
         setErrorMsg(data.error || 'Search failed');
       }
-    } catch (e: any) {
-      setErrorMsg(e.message || 'Search request failed');
     } finally {
       setIsSearching(false);
     }
@@ -302,20 +236,17 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       title="Spotify Connect"
-      subtitle="Dual Web API synchronization"
+      subtitle="Plays even when locked · PKCE OAuth"
       variant="sheet"
-      headerActions={
-        <button
-          type="button"
-          onClick={() => setShowConfig(!showConfig)}
-          aria-label="Spotify developer settings"
-          className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full liquid-glass-inner glass-press flex items-center justify-center text-white/70 hover:text-white/95 cursor-pointer"
-        >
-          <Settings2 className="w-4 h-4 stroke-[1.75]" />
-        </button>
-      }
     >
       <div className="space-y-4 pb-2">
+        <div className="liquid-glass-inner px-3.5 py-2.5 rounded-[16px] flex items-center gap-2 text-[12px] text-white/75">
+          <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+          <span>
+            Spotify Connect runs on your native Spotify app and keeps playing even when your phone is locked. Requires Premium (up to 5 allowlisted accounts in Spotify Dev Mode).
+          </span>
+        </div>
+
         {errorMsg && (
           <div className="p-3.5 rounded-[18px] bg-rose-500/15 text-[12px] text-rose-200 flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
@@ -330,103 +261,33 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
           </div>
         )}
 
-        {showConfig && (
-          <form onSubmit={handleSaveConfig} className="liquid-glass-inner p-4 rounded-[22px] space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-[12px] font-medium text-white/92">
-                <KeyRound className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-                <span>Spotify Developer Settings</span>
-              </div>
+        {!isConfigured && (
+          <div className="liquid-glass-inner p-4 rounded-[22px] space-y-2.5 text-[12px] text-white/68">
+            <div className="font-medium text-white/92">Server Setup Needed</div>
+            <p className="leading-relaxed">
+              Add <code className="text-white/90">SPOTIFY_CLIENT_ID</code> to your server environment variables and register this Redirect URI in the Spotify Developer Dashboard (no Client Secret needed — PKCE is used):
+            </p>
+            <div className="flex items-center gap-2 p-2.5 bg-black/30 rounded-[14px]">
+              <code className="text-[11px] flex-1 truncate select-all" style={{ color: 'var(--accent)' }}>
+                {redirectUri}
+              </code>
               <button
                 type="button"
-                onClick={() => setShowConfig(false)}
-                className="text-[12px] text-white/55 hover:text-white/92 cursor-pointer"
+                onClick={handleCopyRedirect}
+                className="liquid-glass-inner glass-press px-3 py-1.5 rounded-full text-[11px] font-medium text-white/88 flex items-center gap-1 cursor-pointer"
               >
-                Hide
+                {copiedRedirect ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedRedirect ? 'Copied' : 'Copy'}</span>
               </button>
             </div>
-
-            <p className="text-[12px] text-white/58 leading-relaxed">
-              Create an app in the{' '}
-              <a
-                href="https://developer.spotify.com/dashboard"
-                target="_blank"
-                rel="noreferrer"
-                className="underline"
-                style={{ color: 'var(--accent)' }}
-              >
-                Spotify Developer Dashboard
-              </a>{' '}
-              and add this Redirect URI.
-            </p>
-
-            <div>
-              <label className="type-micro block mb-1.5">Redirect URI</label>
-              <div className="flex items-center gap-2 p-2.5 bg-black/30 rounded-[16px]">
-                <code className="text-[11px] flex-1 truncate select-all" style={{ color: 'var(--accent)' }}>
-                  {redirectUri}
-                </code>
-                <button
-                  type="button"
-                  onClick={handleCopyRedirect}
-                  className="liquid-glass-inner glass-press px-3 py-1.5 rounded-full text-[11px] font-medium text-white/88 flex items-center gap-1 cursor-pointer"
-                >
-                  {copiedRedirect ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Copy</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="type-micro block mb-1.5">Spotify Client ID</label>
-              <input
-                type="text"
-                value={customClientId}
-                onChange={(e) => setCustomClientId(e.target.value)}
-                placeholder="e.g. 7d8f9a0c1b2e3d4f5a6b..."
-                className="w-full px-3.5 py-2.5 bg-black/30 rounded-[14px] text-[12px] text-white/94 placeholder:text-white/38"
-              />
-            </div>
-
-            <div>
-              <label className="type-micro block mb-1.5">Client Secret (Optional)</label>
-              <input
-                type="password"
-                value={customClientSecret}
-                onChange={(e) => setCustomClientSecret(e.target.value)}
-                placeholder="Optional client secret"
-                className="w-full px-3.5 py-2.5 bg-black/30 rounded-[14px] text-[12px] text-white/94 placeholder:text-white/38"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={savingConfig || !customClientId.trim()}
-              className="glass-press w-full py-2.5 px-4 rounded-full font-medium text-[12px] disabled:opacity-40 cursor-pointer"
-              style={{
-                background: 'var(--accent)',
-                color: 'var(--accent-ink)',
-              }}
-            >
-              {savingConfig ? 'Saving...' : 'Save Spotify Credentials'}
-            </button>
-          </form>
+          </div>
         )}
 
         {/* Dual Accounts Status */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="liquid-glass-inner p-4 rounded-[22px] space-y-2">
             <div className="flex items-center justify-between">
-              <span className="type-micro">{myIdentity} (You)</span>
+              <span className="type-micro">You</span>
               {isConnected ? (
                 <span className="flex items-center gap-1 text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
                   <CheckCircle2 className="w-3.5 h-3.5" /> Connected
@@ -467,14 +328,11 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
               <button
                 type="button"
                 onClick={handleStartOAuth}
-                disabled={isConnecting}
-                className="glass-press w-full mt-1 py-2.5 px-4 rounded-full font-medium text-[12px] flex items-center justify-center gap-1.5 cursor-pointer"
-                style={{
-                  background: 'var(--accent)',
-                  color: 'var(--accent-ink)',
-                }}
+                disabled={isConnecting || !isConfigured}
+                className="glass-press w-full mt-1 py-2.5 px-4 rounded-full font-medium text-[12px] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+                style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
               >
-                <span>{isConnecting ? 'Opening Spotify...' : 'Connect in Web'}</span>
+                <span>{isConnecting ? 'Opening Spotify…' : 'Connect Spotify'}</span>
                 <ExternalLink className="w-3.5 h-3.5" />
               </button>
             )}
@@ -482,21 +340,19 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
 
           <div className="liquid-glass-inner p-4 rounded-[22px] space-y-2">
             <div className="flex items-center justify-between">
-              <span className="type-micro">{partnerIdentity} (Partner)</span>
+              <span className="type-micro">Partner</span>
               {partnerUserData?.connected ? (
                 <span className="flex items-center gap-1 text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
                   <CheckCircle2 className="w-3.5 h-3.5" /> Connected
                 </span>
               ) : (
-                <span className="text-[11px] text-white/44">Awaiting login</span>
+                <span className="text-[11px] text-white/44">Not linked</span>
               )}
             </div>
 
             {partnerUserData?.connected ? (
               <div className="space-y-1">
-                <div className="text-[13px] font-medium text-white/94 truncate">
-                  {partnerUserData.displayName}
-                </div>
+                <div className="text-[13px] font-medium text-white/94 truncate">{partnerUserData.displayName}</div>
                 <div className="text-[11px]" style={{ color: 'var(--accent)' }}>
                   {partnerUserData.isPremium ? 'Spotify Premium' : 'Free Account'}
                 </div>
@@ -506,7 +362,7 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
               </div>
             ) : (
               <p className="text-[12px] text-white/52 leading-relaxed">
-                Have your partner open the link on their phone and tap &ldquo;Connect in Web&rdquo;.
+                Have your partner open Spotify Connect on their phone to link their account in this room.
               </p>
             )}
           </div>
@@ -518,7 +374,7 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5 text-[12px] font-medium text-white/92">
                 <Radio className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                <span>Your Active Playback Device</span>
+                <span>Active Playback Device</span>
               </div>
               <button
                 type="button"
@@ -579,7 +435,7 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
         {isConnected && (
           <div className="space-y-3">
             <form onSubmit={handleSearch} className="space-y-2">
-              <label className="type-micro block">Search Spotify &amp; Play Synchronized</label>
+              <label className="type-micro block">Search Spotify &amp; Play Together</label>
               <div className="flex gap-2">
                 <div className="relative flex-1">
                   <Search className="w-4 h-4 text-white/42 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -596,7 +452,7 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
                   disabled={isSearching || !searchQuery.trim()}
                   className="liquid-glass-inner glass-press px-4 py-2 rounded-full text-[12px] font-medium text-white/90 disabled:opacity-40 cursor-pointer"
                 >
-                  {isSearching ? '...' : 'Search'}
+                  {isSearching ? '…' : 'Search'}
                 </button>
               </div>
             </form>
@@ -609,7 +465,7 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
                     className="liquid-glass-inner flex items-center justify-between gap-3 p-2.5 rounded-[18px]"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      {track.album?.images?.[2]?.url && track.album.images[2].url.trim() !== '' ? (
+                      {track.album?.images?.[2]?.url ? (
                         <img
                           src={track.album.images[2].url}
                           alt=""
@@ -634,6 +490,7 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
                       onClick={() => {
                         onSelectTrack({
                           id: track.id,
+                          trackKey: `spotify:${track.uri}`,
                           title: track.name,
                           artist: track.artists.map((a: any) => a.name).join(', '),
                           durationMs: track.duration_ms,
@@ -644,10 +501,7 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
                         onClose();
                       }}
                       className="glass-press px-3 py-1.5 rounded-full font-medium text-[11px] flex items-center gap-1 shrink-0 cursor-pointer"
-                      style={{
-                        background: 'var(--accent)',
-                        color: 'var(--accent-ink)',
-                      }}
+                      style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
                     >
                       <Play className="w-3 h-3 fill-current" />
                       <span>Play Both</span>
@@ -667,7 +521,7 @@ export const SpotifyManagerModal: React.FC<SpotifyManagerModalProps> = ({
           }}
           className="liquid-glass-inner glass-press w-full py-3 px-4 rounded-full text-[12px] font-medium text-white/70 hover:text-white/94 text-center cursor-pointer"
         >
-          Switch back to Native Web Audio
+          Switch back to Built-in Web Audio
         </button>
       </div>
     </LiquidGlassSheet>

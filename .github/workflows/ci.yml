@@ -1,0 +1,39 @@
+name: SyncTwo CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Secret leak check
+        run: |
+          if grep -rnE 'saksham-and-her-synctwo-private-key|clientSecret' src/ server.ts README.md .env.example 2>/dev/null; then
+            echo "Found forbidden secret or legacy Spotify clientSecret reference!"
+            exit 1
+          fi
+
+      - name: TypeScript type-check
+        run: npm run lint
+
+      - name: Unit & integration tests
+        run: npm test
+
+      - name: Production Vite build
+        run: npm run build

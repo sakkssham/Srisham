@@ -3,800 +3,994 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { Server as HttpServer, IncomingMessage } from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
-import type { IncomingMessage } from 'node:http';
 import {
   UserIdentity,
   SessionState,
-  PlaybackMutation,
+  TrackMetadata,
   applyPlaybackMutation,
   updateChoice,
   DEFAULT_TEST_TRACK,
 } from '../lib/session-state.js';
-import { ROMANTIC_55_PLAYLIST } from '../lib/romantic-playlist.js';
-import {
-  SharedNote,
-  MAX_SESSION_NOTES,
-  validateSharedNote,
-} from '../lib/shared-notes.js';
-import { appStorage } from './storage.js';
+import { DeviceBatteryInfo } from '../lib/battery.js';
+import { DrawingStroke } from '../lib/drawing-types.js';
+import { MAX_SESSION_NOTES, validateSharedNote } from '../lib/shared-notes.js';
 import { spotifyService } from './spotify-client.js';
+import { getStorage, Storage } from './storage/index.js';
+import { verifySessionToken } from './security/crypto.js';
+import { extractRawSessionToken } from './security/middleware.js';
+import { safeLog } from './security/env.js';
+import { wsClientLimiter, wsRoomLimiter } from './security/rate-limit.js';
+import { WsClientMessageSchema } from './security/schemas.js';
+import {
+  computeTrackKey,
+  pickNextTrackInRoom,
+  resolveTrackByKey,
+} from './providers/track-resolver.js';
 
 interface AuthenticatedClient {
   ws: WebSocket;
-  identity: UserIdentity;
-  lastMessageTime: number;
-  lastHeartbeat: number;
-  messageCountWindow: number;
+  roomId: string;
+  slot: UserIdentity;
+  deviceId: string;
+  lastPingAt: number;
+  lastRttMs: number;
+  authenticated: boolean;
 }
 
+interface RoomRuntime {
+  roomId: string;
+  clients: Map<UserIdentity, AuthenticatedClient>;
+  batteries: Record<UserIdentity, DeviceBatteryInfo | null>;
+  sessionState: SessionState;
+  playbackMode: { shuffle: boolean; repeat: 'off' | 'all' | 'one' };
+  preResolvedForRev: number;
+  nextTrackPreview: TrackMetadata | null;
+  lastEmptyAt: number | null;
+  lastSpotifyPollAt: number;
+  slotOfflineSince: Record<UserIdentity, number | null>;
+}
+
+const ROOM_IDLE_EVICT_MS = 15 * 60 * 1000; // 15 minutes
+const HOST_TAKEOVER_OFFLINE_MS = 30 * 1000; // 30 seconds
+
+/**
+ * Multi-room real-time synchronization WebSocket server.
+ * Enforces strict room isolation, session-token auth, zod validation,
+ * rate limiting, server-side trackKey resolution, and pre-resolved nextTrack handoff.
+ */
 export class SyncServer {
-  private wss: WebSocketServer | null = null;
-  private clients: Map<UserIdentity, AuthenticatedClient> = new Map();
-  private pollingTimer: NodeJS.Timeout | null = null;
-  private livenessTimer: NodeJS.Timeout | null = null;
-  private lastFollowerDriftCheckTime: number = 0;
-  private lastSpotifyCommandRtt: number = 120;
-  // Ephemeral session-only shared notes (in-memory only, clears when session restarts)
-  private sessionNotes: SharedNote[] = [];
+  private wss: WebSocketServer;
+  private rooms = new Map<string, RoomRuntime>();
+  private tickInterval: NodeJS.Timeout | null = null;
 
-  constructor() {}
-
-  public init(wss: WebSocketServer): void {
-    this.wss = wss;
-    this.wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
-      this.handleConnection(ws, req);
-    });
-
-    // Start server-side Spotify polling loop (every 4 seconds)
-    this.startSpotifyPollingLoop();
-
-    // Start aggressive liveness monitor (every 2.5 seconds) to guarantee real-time online/offline accuracy
-    this.startLivenessMonitor();
-
-    // Start server-authoritative autoplay monitor to auto-advance tracks when completed
-    this.startPlaybackAutoplayMonitor();
+  constructor(httpServer: HttpServer) {
+    this.wss = new WebSocketServer({ server: httpServer, path: '/ws', maxPayload: 128 * 1024 });
+    this.setupWebSocketServer();
   }
 
-  private startLivenessMonitor(): void {
-    if (this.livenessTimer) clearInterval(this.livenessTimer);
-    this.livenessTimer = setInterval(() => {
-      const now = Date.now();
-      let changed = false;
-
-      for (const [id, client] of this.clients.entries()) {
-        const isClosed = client.ws.readyState !== WebSocket.OPEN;
-        const isTimedOut = now - client.lastHeartbeat > 9000; // 3 missed pings (pings occur every 3s)
-
-        if (isClosed || isTimedOut) {
-          try {
-            client.ws.terminate();
-          } catch {}
-          this.clients.delete(id);
-          appStorage.updateUser(id, { lastActiveAt: client.lastHeartbeat || now });
-          changed = true;
-        }
-      }
-
-      if (changed) {
-        this.broadcastState();
-      }
-    }, 2500);
+  private get storage(): Storage {
+    return getStorage();
   }
 
-  private startPlaybackAutoplayMonitor(): void {
-    setInterval(() => {
-      const state = appStorage.getSessionState();
-      if (!state.playing || state.track.sourceType === 'spotify') return;
-
-      const now = Date.now();
-      const elapsed = Math.max(0, now - state.serverTime);
-      const currentPos = state.positionMs + elapsed;
-
-      // When track reaches the end of its full duration, advance to next track
-      if (state.track.durationMs > 0 && currentPos >= state.track.durationMs) {
-        const currentIdx = ROMANTIC_55_PLAYLIST.findIndex((t) => t.id === state.track.id);
-        const nextIdx = currentIdx === -1 ? 0 : (currentIdx + 1) % ROMANTIC_55_PLAYLIST.length;
-        const nextTrack = ROMANTIC_55_PLAYLIST[nextIdx];
-
-        const newState: SessionState = {
-          ...state,
-          track: nextTrack,
-          positionMs: 0,
-          serverTime: now,
-          playing: true,
-          rev: state.rev + 1,
-        };
-
-        appStorage.setSessionState(newState);
-        this.broadcastState();
-      }
+  private ensureTickLoop(): void {
+    if (this.tickInterval) return;
+    this.tickInterval = setInterval(() => {
+      void this.runRoomTicks();
     }, 1000);
   }
 
-  private handleConnection(ws: WebSocket, req: IncomingMessage): void {
-    let clientIdentity: UserIdentity | null = null;
+  private maybeStopTickLoop(): void {
+    if (this.rooms.size === 0 && this.tickInterval) {
+      clearInterval(this.tickInterval);
+      this.tickInterval = null;
+    }
+  }
 
-    ws.on('message', async (raw: Buffer) => {
-      // 1. Message size limit (32 KB)
-      if (raw.length > 32 * 1024) {
-        ws.send(JSON.stringify({ type: 'error', message: 'Message payload too large' }));
-        return;
-      }
+  private getOrLoadRoom(roomId: string): RoomRuntime | null {
+    const existing = this.rooms.get(roomId);
+    if (existing) {
+      existing.lastEmptyAt = null;
+      return existing;
+    }
+    const record = this.storage.getRoomById(roomId);
+    if (!record) return null;
 
-      let data: any;
-      try {
-        data = JSON.parse(raw.toString('utf-8'));
-      } catch {
-        ws.send(JSON.stringify({ type: 'error', message: 'Invalid JSON payload' }));
-        return;
-      }
+    const runtime: RoomRuntime = {
+      roomId,
+      clients: new Map(),
+      batteries: { SAKSHAM: null, HER: null },
+      sessionState: {
+        ...record.sessionState,
+        serverTime: Date.now(),
+      },
+      playbackMode: record.playbackMode || { shuffle: false, repeat: 'off' },
+      preResolvedForRev: -1,
+      nextTrackPreview: null,
+      lastEmptyAt: null,
+      lastSpotifyPollAt: 0,
+      slotOfflineSince: {
+        SAKSHAM: record.lastActive.SAKSHAM || Date.now() - HOST_TAKEOVER_OFFLINE_MS,
+        HER: record.lastActive.HER || Date.now() - HOST_TAKEOVER_OFFLINE_MS,
+      },
+    };
+    this.rooms.set(roomId, runtime);
+    this.ensureTickLoop();
+    return runtime;
+  }
 
-      // 2. Authentication handshake
-      if (data.type === 'auth') {
-        const identity = data.identity as UserIdentity;
-        const secret = String(data.pairingSecret || '');
+  private setupWebSocketServer(): void {
+    this.wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
+      let client: AuthenticatedClient | null = null;
 
-        if (identity !== 'SAKSHAM' && identity !== 'HER') {
-          ws.send(JSON.stringify({ type: 'auth_result', success: false, error: 'Unknown identity' }));
-          ws.close(4001, 'Unauthorized identity');
+      // Authenticate immediately from HttpOnly cookie / Authorization header if present
+      const cookieToken = extractRawSessionToken(req);
+
+      const completeAuth = (rawToken: string | null) => {
+        if (!rawToken) {
+          this.send(ws, { type: 'auth_result', success: false, error: 'Authentication required' });
+          ws.close(4001, 'Authentication required');
           return;
         }
 
-        if (!appStorage.verifyPairingSecret(secret)) {
-          ws.send(JSON.stringify({ type: 'auth_result', success: false, error: 'Invalid pairing secret' }));
-          ws.close(4002, 'Invalid pairing secret');
+        const claims = verifySessionToken(rawToken);
+        if (!claims) {
+          this.send(ws, { type: 'auth_result', success: false, error: 'Session expired or invalid' });
+          ws.close(4001, 'Invalid session');
           return;
         }
 
-        clientIdentity = identity;
-        const existing = this.clients.get(identity);
-        if (existing && existing.ws !== ws) {
+        const device = this.storage.getDevice(claims.roomId, claims.deviceId);
+        if (!device || device.slot !== claims.slot) {
+          this.send(ws, { type: 'auth_result', success: false, error: 'Device not authorized in room' });
+          ws.close(4001, 'Device revoked');
+          return;
+        }
+
+        const room = this.getOrLoadRoom(claims.roomId);
+        if (!room) {
+          this.send(ws, { type: 'auth_result', success: false, error: 'Room not found' });
+          ws.close(4001, 'Room not found');
+          return;
+        }
+
+        // Replace existing socket in same slot for this room cleanly
+        const existingInSlot = room.clients.get(claims.slot);
+        if (existingInSlot && existingInSlot.ws !== ws) {
           try {
-            existing.ws.close(4000, 'Replaced by newer session');
+            existingInSlot.ws.close(4000, 'Replaced by newer connection');
           } catch {}
         }
 
-        this.clients.set(identity, {
+        const now = Date.now();
+        client = {
           ws,
-          identity,
-          lastMessageTime: Date.now(),
-          lastHeartbeat: Date.now(),
-          messageCountWindow: 0,
-        });
+          roomId: claims.roomId,
+          slot: claims.slot,
+          deviceId: claims.deviceId,
+          lastPingAt: now,
+          lastRttMs: 0,
+          authenticated: true,
+        };
 
-        // Record active timestamp on connection
-        appStorage.updateUser(identity, { lastActiveAt: Date.now() });
+        room.clients.set(claims.slot, client);
+        room.slotOfflineSince[claims.slot] = null;
+        room.lastEmptyAt = null;
+        this.storage.updateLastActive(room.roomId, claims.slot, now);
+        this.storage.touchDevice(room.roomId, claims.deviceId, now);
 
-        ws.send(JSON.stringify({
+        this.send(ws, {
           type: 'auth_result',
           success: true,
-          identity,
-        }));
-
-        // Send full session state upon successful authentication
-        this.broadcastState();
-        return;
-      }
-
-      // Ensure client is authenticated
-      if (!clientIdentity) {
-        ws.send(JSON.stringify({ type: 'error', message: 'Not authenticated' }));
-        return;
-      }
-
-      const client = this.clients.get(clientIdentity);
-      if (!client) return;
-
-      const now = Date.now();
-      client.lastHeartbeat = now;
-      // Periodically persist lastActiveAt (throttle every 30s)
-      const currentStored = appStorage.getUser(clientIdentity);
-      if (!currentStored.lastActiveAt || now - currentStored.lastActiveAt > 30000) {
-        appStorage.updateUser(clientIdentity, { lastActiveAt: now });
-      }
-
-      // 3. High-throughput rate limiting: allow up to 200/s for real-time drawing/cursor/pings, 40/s for mutations
-      const isDrawingOrPing =
-        data.type === 'draw_active_stroke' ||
-        data.type === 'draw_cursor' ||
-        data.type === 'draw_stroke' ||
-        data.type === 'draw_undo' ||
-        data.type === 'draw_clear' ||
-        data.type === 'ping';
-
-      if (now - client.lastMessageTime > 1000) {
-        client.lastMessageTime = now;
-        client.messageCountWindow = 0;
-      }
-      client.messageCountWindow++;
-      const maxLimit = isDrawingOrPing ? 250 : 50;
-      if (client.messageCountWindow > maxLimit) {
-        ws.send(JSON.stringify({ type: 'error', message: 'Rate limit exceeded' }));
-        return;
-      }
-
-      // 4. Handle Clock Sync Ping
-      if (data.type === 'ping') {
-        client.lastHeartbeat = Date.now();
-        ws.send(JSON.stringify({
-          type: 'pong',
-          t0: data.t0,
-          serverNow: Date.now(),
-        }));
-        return;
-      }
-
-      // 5. Handle Controller / Player Change
-      if (data.type === 'set_choice' || data.type === 'set_player') {
-        const choice = (data.player || data.choice) as UserIdentity;
-        if (choice !== 'SAKSHAM' && choice !== 'HER') return;
-
-        const currentState = appStorage.getSessionState();
-        const newState = updateChoice(currentState, clientIdentity, choice, Date.now());
-        appStorage.setSessionState(newState);
-
-        this.broadcastState();
-        return;
-      }
-
-      // 6. Handle Playback Mutation (Play, Pause, Seek, Change Track)
-      if (data.type === 'mutate_playback') {
-        const mutation = data.mutation as PlaybackMutation;
-        // Canonicalize track from ROMANTIC_55_PLAYLIST to guarantee full length
-        if (mutation.type === 'change_track' && mutation.track) {
-          const canonical = ROMANTIC_55_PLAYLIST.find((t) => t.id === mutation.track?.id);
-          if (canonical) {
-            mutation.track = {
-              ...canonical,
-              durationMs: canonical.durationMs,
-              audioUrl: canonical.audioUrl,
-            };
-          }
-        }
-        const currentState = appStorage.getSessionState();
-
-        const result = applyPlaybackMutation(currentState, mutation, clientIdentity, Date.now());
-        if (!result.success) {
-          ws.send(JSON.stringify({
-            type: 'mutation_rejected',
-            error: result.error,
-          }));
-          return;
-        }
-
-        appStorage.setSessionState(result.newState);
-        this.broadcastState();
-
-        // If in Spotify mode, dispatch to Spotify devices!
-        if (result.newState.track.sourceType === 'spotify') {
-          this.dispatchSpotifyMutation(result.newState, mutation);
-        }
-        return;
-      }
-
-      // 7. Handle Battery State Update
-      if (data.type === 'update_battery' && data.battery) {
-        const rawBat = data.battery;
-        const level = Math.max(0, Math.min(100, Math.round(Number(rawBat.level) || 0)));
-        const charging = Boolean(rawBat.charging);
-        const isLowPowerMode = Boolean(rawBat.isLowPowerMode);
-        const isManual = Boolean(rawBat.isManual);
-
-        appStorage.updateUser(clientIdentity, {
-          battery: {
-            level,
-            charging,
-            isLowPowerMode,
-            isManual,
-            updatedAt: Date.now(),
-          },
+          roomId: room.roomId,
+          identity: claims.slot,
+          deviceId: claims.deviceId,
+          serverNow: now,
         });
-        this.broadcastState();
-        return;
-      }
 
-      // Handle Listener Names Update
-      if (data.type === 'update_listener_names' && data.names) {
-        appStorage.setListenerNames(data.names);
-        this.broadcastState();
-        return;
-      }
+        void this.broadcastRoomState(room);
+      };
 
-      // Handle Listener Names Reset to Fixed (Him, Her)
-      if (data.type === 'reset_listener_names') {
-        appStorage.resetListenerNames();
-        this.broadcastState();
-        return;
-      }
-
-      // 8. Collaborative Real-time Drawing Events
-      if (data.type === 'draw_active_stroke' && data.stroke) {
-        const update = {
-          ...data.stroke,
-          author: clientIdentity,
-        };
-        // If stroke has ended, commit to permanent storage!
-        if (data.stroke.isEnd && Array.isArray(data.stroke.points) && data.stroke.points.length > 0) {
-          appStorage.addDrawingStroke({
-            id: data.stroke.id,
-            points: data.stroke.points,
-            color: data.stroke.color,
-            width: data.stroke.width,
-            author: clientIdentity,
-            timestamp: Date.now(),
-          });
-        }
-        // Broadcast immediately to partner with zero lag
-        const broadcastMsg = JSON.stringify({
-          type: 'draw_active_stroke',
-          stroke: update,
-        });
-        for (const [_, cl] of this.clients) {
-          if (cl.ws.readyState === WebSocket.OPEN && cl.ws !== ws) {
-            try { cl.ws.send(broadcastMsg); } catch {}
+      let authTimeout: ReturnType<typeof setTimeout> | null = null;
+      if (cookieToken) {
+        completeAuth(cookieToken);
+      } else {
+        authTimeout = setTimeout(() => {
+          if (!client || !client.authenticated) {
+            ws.close(4002, 'Authentication timeout');
           }
-        }
-        return;
+        }, 8000);
+        authTimeout.unref?.();
       }
 
-      if (data.type === 'draw_stroke' && data.stroke) {
-        const stroke = {
-          ...data.stroke,
-          author: clientIdentity,
-          timestamp: Date.now(),
-        };
-        appStorage.addDrawingStroke(stroke);
-        const broadcastMsg = JSON.stringify({
-          type: 'draw_stroke',
-          stroke,
-        });
-        for (const [_, cl] of this.clients) {
-          if (cl.ws.readyState === WebSocket.OPEN && cl.ws !== ws) {
-            try { cl.ws.send(broadcastMsg); } catch {}
-          }
+      ws.on('close', () => {
+        if (authTimeout) {
+          clearTimeout(authTimeout);
+          authTimeout = null;
         }
-        return;
-      }
+      });
 
-      if (data.type === 'draw_cursor' && data.cursor) {
-        const cursor = {
-          ...data.cursor,
-          author: clientIdentity,
-          timestamp: Date.now(),
-        };
-        const broadcastMsg = JSON.stringify({
-          type: 'draw_cursor',
-          cursor,
-        });
-        for (const [_, cl] of this.clients) {
-          if (cl.ws.readyState === WebSocket.OPEN && cl.ws !== ws) {
-            try { cl.ws.send(broadcastMsg); } catch {}
-          }
-        }
-        return;
-      }
-
-      if (data.type === 'draw_undo') {
-        appStorage.undoLastDrawingStroke(clientIdentity);
-        const broadcastMsg = JSON.stringify({
-          type: 'draw_sync',
-          strokes: appStorage.getDrawingStrokes(),
-        });
-        for (const [_, cl] of this.clients) {
-          if (cl.ws.readyState === WebSocket.OPEN) {
-            try { cl.ws.send(broadcastMsg); } catch {}
-          }
-        }
-        return;
-      }
-
-      if (data.type === 'draw_clear') {
-        appStorage.clearDrawingStrokes();
-        const broadcastMsg = JSON.stringify({
-          type: 'draw_clear',
-        });
-        for (const [_, cl] of this.clients) {
-          if (cl.ws.readyState === WebSocket.OPEN) {
-            try { cl.ws.send(broadcastMsg); } catch {}
-          }
-        }
-        return;
-      }
-
-      // 9. Real-Time Floating Heart Reaction Event
-      if (data.type === 'send_heart') {
-        const payload = JSON.stringify({
-          type: 'receive_heart',
-          heart: {
-            id: `heart-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            sender: clientIdentity,
-            timestamp: Date.now(),
-            count: Number(data.count) || 1,
-          },
-        });
-        for (const [_, cl] of this.clients) {
-          if (cl.ws.readyState === WebSocket.OPEN && cl.ws !== ws) {
-            try { cl.ws.send(payload); } catch {}
-          }
-        }
-        return;
-      }
-
-      // 10. Synchronized Haptic Heartbeat Event ("Hold to feel my pulse")
-      if (data.type === 'heartbeat_start' || data.type === 'heartbeat_stop' || data.type === 'heartbeat_pulse') {
-        const payload = JSON.stringify({
-          type: data.type,
-          sender: clientIdentity,
-          timestamp: Date.now(),
-          bpm: Number(data.bpm) || 72,
-        });
-        for (const [_, cl] of this.clients) {
-          if (cl.ws.readyState === WebSocket.OPEN && cl.ws !== ws) {
-            try { cl.ws.send(payload); } catch {}
-          }
-        }
-        return;
-      }
-
-      // 11. Ephemeral Session Shared Notes (300-word limit, server-authoritative identity & track dedication)
-      if (data.type === 'note_create') {
-        const validation = validateSharedNote(typeof data.text === 'string' ? data.text : '');
-        if (!validation.valid) {
-          ws.send(JSON.stringify({ type: 'error', message: validation.error || 'Invalid note' }));
-          return;
-        }
-
-        const rawId = typeof data.id === 'string' ? data.id.trim().slice(0, 64) : '';
-        const noteId = rawId || `note-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-        // Idempotency guard against duplicate sends or reconnect races
-        if (this.sessionNotes.some((n) => n.id === noteId)) {
-          return;
-        }
-
-        const currentTrack = appStorage.getSessionState().track;
-        const dedicatedTrack = data.dedicateToCurrentTrack
-          ? {
-              id: String(currentTrack.id).slice(0, 80),
-              title: String(currentTrack.title).slice(0, 120),
-              artist: String(currentTrack.artist).slice(0, 120),
-            }
-          : undefined;
-
-        const note: SharedNote = {
-          id: noteId,
-          author: clientIdentity,
-          text: validation.sanitized,
-          wordCount: validation.wordCount,
-          createdAt: Date.now(),
-          dedicatedTrack,
-        };
-
-        this.sessionNotes.push(note);
-        if (this.sessionNotes.length > MAX_SESSION_NOTES) {
-          this.sessionNotes = this.sessionNotes.slice(-MAX_SESSION_NOTES);
-        }
-
-        const broadcastMsg = JSON.stringify({
-          type: 'note_added',
-          note,
-        });
-        for (const [_, cl] of this.clients) {
-          if (cl.ws.readyState === WebSocket.OPEN) {
-            try { cl.ws.send(broadcastMsg); } catch {}
-          }
-        }
-        return;
-      }
-
-      if (data.type === 'note_delete' && typeof data.id === 'string') {
-        const idx = this.sessionNotes.findIndex((n) => n.id === data.id);
-        if (idx === -1) return;
-        // Only the author of a note may delete their individual note
-        if (this.sessionNotes[idx].author !== clientIdentity) {
-          ws.send(JSON.stringify({ type: 'error', message: 'You can only delete your own notes.' }));
-          return;
-        }
-        const [removed] = this.sessionNotes.splice(idx, 1);
-        const broadcastMsg = JSON.stringify({
-          type: 'note_deleted',
-          id: removed.id,
-        });
-        for (const [_, cl] of this.clients) {
-          if (cl.ws.readyState === WebSocket.OPEN) {
-            try { cl.ws.send(broadcastMsg); } catch {}
-          }
-        }
-        return;
-      }
-
-      if (data.type === 'note_clear') {
-        this.sessionNotes = [];
-        const broadcastMsg = JSON.stringify({
-          type: 'note_cleared',
-        });
-        for (const [_, cl] of this.clients) {
-          if (cl.ws.readyState === WebSocket.OPEN) {
-            try { cl.ws.send(broadcastMsg); } catch {}
-          }
-        }
-        return;
-      }
-    });
-
-    ws.on('close', () => {
-      if (clientIdentity && this.clients.get(clientIdentity)?.ws === ws) {
-        this.clients.delete(clientIdentity);
-        appStorage.updateUser(clientIdentity, { lastActiveAt: Date.now() });
-        this.broadcastState();
-      }
-    });
-
-    ws.on('error', (err) => {
-      console.warn(`WebSocket error on client [${clientIdentity}]:`, err);
-    });
-  }
-
-  public broadcastState(extraNotice?: { message: string; level: 'info' | 'warning' | 'error' }): void {
-    const sessionState = appStorage.getSessionState();
-    const now = Date.now();
-    const sakshamClient = this.clients.get('SAKSHAM');
-    const herClient = this.clients.get('HER');
-
-    const sakshamOnline = Boolean(
-      sakshamClient &&
-      sakshamClient.ws.readyState === WebSocket.OPEN &&
-      now - sakshamClient.lastHeartbeat < 10000
-    );
-
-    const herOnline = Boolean(
-      herClient &&
-      herClient.ws.readyState === WebSocket.OPEN &&
-      now - herClient.lastHeartbeat < 10000
-    );
-
-    const partnerConnected = {
-      SAKSHAM: sakshamOnline,
-      HER: herOnline,
-    };
-
-    const isSlowMode = spotifyService.getRateLimitSlowMode();
-    const notice = extraNotice || (isSlowMode ? { message: 'Sync slowed (rate limit)', level: 'warning' } : undefined);
-
-    const sakshamStored = appStorage.getUser('SAKSHAM');
-    const herStored = appStorage.getUser('HER');
-
-    const payload = JSON.stringify({
-      type: 'sync_state',
-      sessionState,
-      partners: partnerConnected,
-      lastActive: {
-        SAKSHAM: sakshamOnline ? now : (sakshamStored.lastActiveAt || null),
-        HER: herOnline ? now : (herStored.lastActiveAt || null),
-      },
-      batteries: {
-        SAKSHAM: sakshamStored.battery || null,
-        HER: herStored.battery || null,
-      },
-      listenerNames: appStorage.getListenerNames(),
-      drawingStrokes: appStorage.getDrawingStrokes(),
-      sharedNotes: this.sessionNotes,
-      notice,
-      users: {
-        SAKSHAM: {
-          spotifyConnected: Boolean(sakshamStored.spotifyAccessToken),
-          spotifyDisplayName: sakshamStored.spotifyDisplayName,
-          spotifyIsPremium: sakshamStored.spotifyIsPremium,
-          deviceName: sakshamStored.deviceName || 'Android',
-          lastActiveAt: sakshamOnline ? now : (sakshamStored.lastActiveAt || null),
-        },
-        HER: {
-          spotifyConnected: Boolean(herStored.spotifyAccessToken),
-          spotifyDisplayName: herStored.spotifyDisplayName,
-          spotifyIsPremium: herStored.spotifyIsPremium,
-          deviceName: herStored.deviceName || 'iPhone',
-          lastActiveAt: herOnline ? now : (herStored.lastActiveAt || null),
-        },
-      },
-    });
-
-    for (const [_, client] of this.clients) {
-      if (client.ws.readyState === WebSocket.OPEN) {
+      ws.on('message', (rawData) => {
+        let parsedJson: unknown;
         try {
-          client.ws.send(payload);
-        } catch {}
-      }
-    }
+          parsedJson = JSON.parse(rawData.toString());
+        } catch {
+          return;
+        }
+
+        const validated = WsClientMessageSchema.safeParse(parsedJson);
+        if (!validated.success) {
+          this.send(ws, { type: 'mutation_rejected', error: 'Invalid message payload' });
+          return;
+        }
+
+        const msg = validated.data;
+
+        if (msg.type === 'auth') {
+          if (authTimeout) {
+            clearTimeout(authTimeout);
+            authTimeout = null;
+          }
+          if (client?.authenticated) return;
+          completeAuth(msg.token || cookieToken);
+          return;
+        }
+
+        if (!client || !client.authenticated) {
+          // If client immediately sent messages while having a valid cookie, auto-auth once
+          if (cookieToken) {
+            if (authTimeout) {
+              clearTimeout(authTimeout);
+              authTimeout = null;
+            }
+            completeAuth(cookieToken);
+          }
+          if (!client || !client.authenticated) {
+            this.send(ws, { type: 'mutation_rejected', error: 'Not authenticated' });
+            return;
+          }
+        }
+
+        // Per-client & per-room WS rate limiting (exempt high-frequency ping)
+        if (msg.type !== 'ping') {
+          const clientLimit = wsClientLimiter.consume(`${client.roomId}:${client.deviceId}`);
+          const roomLimit = wsRoomLimiter.consume(client.roomId);
+          if (!clientLimit.allowed || !roomLimit.allowed) {
+            return;
+          }
+        }
+
+        const room = this.rooms.get(client.roomId);
+        if (!room) return;
+
+        void this.handleAuthenticatedMessage(room, client, msg);
+      });
+
+      ws.on('close', () => {
+        if (authTimeout) {
+          clearTimeout(authTimeout);
+          authTimeout = null;
+        }
+        if (!client) return;
+        const room = this.rooms.get(client.roomId);
+        if (!room) return;
+
+        if (room.clients.get(client.slot)?.ws === ws) {
+          room.clients.delete(client.slot);
+          const now = Date.now();
+          room.slotOfflineSince[client.slot] = now;
+          this.storage.updateLastActive(room.roomId, client.slot, now);
+
+          if (room.clients.size === 0) {
+            room.lastEmptyAt = now;
+          } else {
+            void this.broadcastRoomState(room);
+          }
+        }
+      });
+
+      ws.on('error', () => {
+        // Handled on close
+      });
+    });
   }
 
-  /**
-   * Dispatches Spotify playback changes to devices for both accounts.
-   * Since iOS suspends background web tabs, the server dispatches directly via Spotify Connect!
-   */
-  private async dispatchSpotifyMutation(state: SessionState, mutation: PlaybackMutation): Promise<void> {
-    if (!state.controller) return;
+  private async handleAuthenticatedMessage(
+    room: RoomRuntime,
+    client: AuthenticatedClient,
+    msg: ReturnType<typeof WsClientMessageSchema.parse>
+  ): Promise<void> {
+    const now = Date.now();
 
-    const controller = state.controller;
-    const follower: UserIdentity = controller === 'SAKSHAM' ? 'HER' : 'SAKSHAM';
-    const trackUri = state.track.spotifyUri;
-
-    const tStart = Date.now();
-
-    try {
-      if (mutation.type === 'play') {
-        // Send play to both accounts (or follower)
-        const playPromises = [
-          spotifyService.play(controller, {
-            spotifyUri: trackUri,
-            positionMs: state.positionMs,
-            measuredRttMs: this.lastSpotifyCommandRtt,
-          }),
-          spotifyService.play(follower, {
-            spotifyUri: trackUri,
-            positionMs: state.positionMs,
-            measuredRttMs: this.lastSpotifyCommandRtt,
-          }),
-        ];
-
-        const [ctrlRes, fllwRes] = await Promise.all(playPromises);
-        this.lastSpotifyCommandRtt = Math.max(50, Date.now() - tStart);
-
-        // Check if track unavailable on either account
-        if (ctrlRes.error?.code === 'UNAVAILABLE' || fllwRes.error?.code === 'UNAVAILABLE') {
-          const failedUser = ctrlRes.error?.code === 'UNAVAILABLE' ? controller : follower;
-          // Pause both and broadcast failure
-          await Promise.all([
-            spotifyService.pause(controller),
-            spotifyService.pause(follower),
-          ]);
-          this.broadcastState({
-            message: `Track unavailable on ${failedUser}'s Spotify account. Playback stopped.`,
-            level: 'error',
-          });
-        }
-      } else if (mutation.type === 'pause') {
-        await Promise.all([
-          spotifyService.pause(controller),
-          spotifyService.pause(follower),
-        ]);
-      } else if (mutation.type === 'seek') {
-        const targetPos = mutation.positionMs || 0;
-        await Promise.all([
-          spotifyService.seek(controller, targetPos),
-          spotifyService.seek(follower, targetPos),
-        ]);
-      } else if (mutation.type === 'change_track') {
-        if (trackUri) {
-          await Promise.all([
-            spotifyService.play(controller, { spotifyUri: trackUri, positionMs: 0 }),
-            spotifyService.play(follower, { spotifyUri: trackUri, positionMs: 0 }),
-          ]);
-        }
-      }
-    } catch (err) {
-      console.error('Error dispatching Spotify mutation:', err);
-    }
-  }
-
-  /**
-   * Background polling loop:
-   * Polls controller's Spotify player state every 4 seconds to detect manual in-app Spotify changes.
-   * Performs follower drift check at most once per 10 seconds.
-   */
-  private startSpotifyPollingLoop(): void {
-    if (this.pollingTimer) clearInterval(this.pollingTimer);
-
-    this.pollingTimer = setInterval(async () => {
-      const state = appStorage.getSessionState();
-      if (!state.controller || state.track.sourceType !== 'spotify') {
+    switch (msg.type) {
+      case 'ping': {
+        client.lastPingAt = now;
+        this.send(client.ws, { type: 'pong', t0: msg.t0, serverNow: now });
         return;
       }
 
-      const controller = state.controller;
-      const follower: UserIdentity = controller === 'SAKSHAM' ? 'HER' : 'SAKSHAM';
+      case 'update_battery': {
+        const prevBattery = room.batteries[client.slot];
+        room.batteries[client.slot] = {
+          level:
+            typeof msg.battery.level === 'number'
+              ? msg.battery.level
+              : prevBattery?.level ?? 100,
+          charging:
+            typeof msg.battery.charging === 'boolean'
+              ? msg.battery.charging
+              : prevBattery?.charging ?? false,
+          isManual: Boolean(msg.battery.isManual),
+          updatedAt: now,
+        };
+        await this.broadcastRoomState(room);
+        return;
+      }
 
-      // 1. Poll controller's player state
-      const { state: ctrlSpotifyState, error } = await spotifyService.getPlaybackState(controller);
+      case 'set_choice': {
+        room.sessionState = updateChoice(room.sessionState, client.slot, msg.choice, now);
+        this.storage.saveSessionState(room.roomId, room.sessionState);
+        await this.broadcastRoomState(room);
+        return;
+      }
 
-      if (error?.status === 429) {
-        this.broadcastState({
-          message: 'Sync slowed (rate limit)',
+      case 'takeover_host': {
+        const currentHost = room.sessionState.controller;
+        const partnerSlot: UserIdentity = client.slot === 'SAKSHAM' ? 'HER' : 'SAKSHAM';
+        const hostOfflineSince = currentHost && currentHost !== client.slot
+          ? room.slotOfflineSince[currentHost]
+          : null;
+        const canTakeover =
+          !currentHost ||
+          currentHost === client.slot ||
+          (!room.clients.has(partnerSlot) &&
+            hostOfflineSince !== null &&
+            now - hostOfflineSince >= HOST_TAKEOVER_OFFLINE_MS);
+
+        if (!canTakeover) {
+          this.send(client.ws, {
+            type: 'mutation_rejected',
+            error: 'Partner is still online. Agree on host together or wait 30s if offline.',
+          });
+          return;
+        }
+
+        room.sessionState = {
+          ...room.sessionState,
+          choice: { SAKSHAM: client.slot, HER: client.slot },
+          controller: client.slot,
+          serverTime: now,
+          rev: room.sessionState.rev + 1,
+        };
+        this.storage.saveSessionState(room.roomId, room.sessionState);
+        await this.broadcastRoomState(room, {
+          message: 'Host handoff complete',
+          level: 'info',
+        });
+        return;
+      }
+
+      case 'set_playback_mode': {
+        room.playbackMode = {
+          shuffle: msg.shuffle !== undefined ? msg.shuffle : room.playbackMode.shuffle,
+          repeat: msg.repeat !== undefined ? msg.repeat : room.playbackMode.repeat,
+        };
+        this.storage.updatePlaybackMode(room.roomId, room.playbackMode);
+        room.preResolvedForRev = -1;
+        await this.broadcastRoomState(room);
+        return;
+      }
+
+      case 'mutate_playback': {
+        const mut = msg.mutation;
+        let resolvedTrack: TrackMetadata | undefined;
+
+        if (mut.type === 'change_track') {
+          const requestedKey =
+            mut.trackKey ||
+            (mut.track
+              ? computeTrackKey({
+                  id: mut.track.id,
+                  sourceType: mut.track.sourceType,
+                  spotifyUri: mut.track.spotifyUri,
+                })
+              : '');
+
+          if (!requestedKey) {
+            this.send(client.ws, { type: 'mutation_rejected', error: 'Missing trackKey' });
+            return;
+          }
+
+          if (requestedKey.startsWith('spotify:')) {
+            const spotifyUri = requestedKey.slice('spotify:'.length);
+            const roomRecord = this.storage.getRoomById(room.roomId);
+            if (!roomRecord?.spotifyEnabled) {
+              this.send(client.ws, {
+                type: 'mutation_rejected',
+                error: 'Spotify is disabled for this room',
+              });
+              return;
+            }
+            const resolvedSpotify = await spotifyService.resolveTrackByUri(
+              room.roomId,
+              client.slot,
+              spotifyUri
+            );
+            if (!resolvedSpotify) {
+              this.send(client.ws, {
+                type: 'mutation_rejected',
+                error: 'Could not verify Spotify track',
+              });
+              return;
+            }
+            resolvedTrack = {
+              id: resolvedSpotify.id,
+              trackKey: requestedKey,
+              title: resolvedSpotify.title,
+              artist: resolvedSpotify.artist,
+              durationMs: resolvedSpotify.durationMs,
+              albumArtUrl: resolvedSpotify.albumArtUrl,
+              sourceType: 'spotify',
+              spotifyUri: resolvedSpotify.spotifyUri,
+            };
+          } else {
+            const found = await resolveTrackByKey(this.storage, room.roomId, requestedKey, {
+              allowHeal: false,
+            });
+            if (!found) {
+              this.send(client.ws, {
+                type: 'mutation_rejected',
+                error: 'Track is not available in this room',
+              });
+              return;
+            }
+            resolvedTrack = found;
+          }
+        }
+
+        const result = applyPlaybackMutation(
+          room.sessionState,
+          {
+            type: mut.type,
+            positionMs: mut.positionMs,
+            trackKey: resolvedTrack?.trackKey,
+            track: resolvedTrack,
+          },
+          client.slot,
+          now
+        );
+
+        if (!result.success) {
+          this.send(client.ws, { type: 'mutation_rejected', error: result.error });
+          return;
+        }
+
+        room.sessionState = result.newState;
+        room.preResolvedForRev = -1;
+        this.storage.saveSessionState(room.roomId, room.sessionState);
+        await this.broadcastRoomState(room);
+
+        if (room.sessionState.track.sourceType === 'spotify') {
+          await this.dispatchSpotifyAction(room, mut.type, room.sessionState, client.lastRttMs);
+        }
+        return;
+      }
+
+      case 'resolve_track': {
+        const refreshed = await resolveTrackByKey(this.storage, room.roomId, msg.trackKey, {
+          forceRefresh: Boolean(msg.forceRefresh),
+          allowHeal: true,
+        });
+        this.send(client.ws, {
+          type: 'track_resolved',
+          trackKey: msg.trackKey,
+          track: refreshed,
+        });
+        return;
+      }
+
+      case 'track_playback_failed': {
+        const current = room.sessionState.track;
+        if (current.id !== msg.trackId && current.trackKey !== msg.trackKey) return;
+        const key = computeTrackKey(current);
+
+        // Attempt to re-resolve / heal once
+        const healed = await resolveTrackByKey(this.storage, room.roomId, key, {
+          forceRefresh: true,
+          allowHeal: true,
+        });
+
+        if (healed && healed.audioUrl && healed.audioUrl !== current.audioUrl) {
+          room.sessionState = {
+            ...room.sessionState,
+            track: healed,
+            serverTime: now,
+            rev: room.sessionState.rev + 1,
+          };
+          this.storage.saveSessionState(room.roomId, room.sessionState);
+          await this.broadcastRoomState(room, {
+            message: `Refreshed stream for ${current.title}`,
+            level: 'info',
+          });
+          return;
+        }
+
+        // Skip to next track & notify both phones
+        const skippedTitle = current.title;
+        const nextTrack = pickNextTrackInRoom(
+          this.storage,
+          room.roomId,
+          current.id,
+          room.playbackMode,
+          1
+        );
+        const resolvedNext =
+          (await resolveTrackByKey(this.storage, room.roomId, computeTrackKey(nextTrack))) ||
+          nextTrack;
+        room.sessionState = {
+          ...room.sessionState,
+          track: resolvedNext,
+          positionMs: 0,
+          playing: true,
+          serverTime: now,
+          rev: room.sessionState.rev + 1,
+        };
+        room.preResolvedForRev = -1;
+        this.storage.saveSessionState(room.roomId, room.sessionState);
+        await this.broadcastRoomState(room, {
+          message: `Couldn't play ${skippedTitle}, skipped`,
           level: 'warning',
         });
         return;
       }
 
-      if (ctrlSpotifyState) {
-        let stateChanged = false;
-        const now = Date.now();
+      case 'draw_active_stroke': {
+        this.broadcastToPartner(room, client.slot, {
+          type: 'draw_active_stroke',
+          stroke: {
+            ...msg.stroke,
+            author: client.slot,
+          },
+        });
+        return;
+      }
 
-        // Detect play/pause change from Spotify app
-        if (ctrlSpotifyState.is_playing !== state.playing) {
-          state.playing = ctrlSpotifyState.is_playing;
-          state.positionMs = ctrlSpotifyState.progress_ms;
-          state.serverTime = now;
-          state.rev++;
-          stateChanged = true;
+      case 'draw_stroke': {
+        const stroke: DrawingStroke = {
+          id: msg.stroke.id,
+          points: msg.stroke.points,
+          color: msg.stroke.color,
+          width: msg.stroke.width,
+          author: client.slot,
+          timestamp: now,
+        };
+        this.storage.addStroke(room.roomId, stroke);
+        this.broadcastToPartner(room, client.slot, { type: 'draw_stroke', stroke });
+        return;
+      }
 
-          // Propagate to follower
-          if (state.playing) {
-            spotifyService.play(follower, {
-              spotifyUri: state.track.spotifyUri,
-              positionMs: state.positionMs,
-              measuredRttMs: this.lastSpotifyCommandRtt,
-            });
-          } else {
-            spotifyService.pause(follower);
-          }
-        } else if (state.playing) {
-          // Detect manual seek jump (> 3000ms jump)
-          const expectedPos = state.positionMs + (now - state.serverTime);
-          const diff = Math.abs(ctrlSpotifyState.progress_ms - expectedPos);
-          if (diff > 3000) {
-            state.positionMs = ctrlSpotifyState.progress_ms;
-            state.serverTime = now;
-            state.rev++;
-            stateChanged = true;
+      case 'draw_cursor': {
+        this.broadcastToPartner(room, client.slot, {
+          type: 'draw_cursor',
+          cursor: {
+            ...msg.cursor,
+            author: client.slot,
+            timestamp: now,
+          },
+        });
+        return;
+      }
 
-            // Propagate seek to follower
-            spotifyService.seek(follower, state.positionMs);
-          }
+      case 'draw_undo': {
+        const remaining = this.storage.undoLastStrokeByAuthor(room.roomId, client.slot);
+        this.broadcastToRoom(room.roomId, { type: 'draw_sync', strokes: remaining });
+        return;
+      }
+
+      case 'draw_clear': {
+        this.storage.clearStrokes(room.roomId);
+        this.broadcastToRoom(room.roomId, { type: 'draw_clear' });
+        return;
+      }
+
+      case 'send_heart': {
+        this.broadcastToPartner(room, client.slot, {
+          type: 'receive_heart',
+          heart: {
+            id: `heart-${now}-${Math.random().toString(36).slice(2, 7)}`,
+            sender: client.slot,
+            timestamp: now,
+            count: msg.count || 1,
+          },
+        });
+        return;
+      }
+
+      case 'heartbeat_start': {
+        this.broadcastToPartner(room, client.slot, {
+          type: 'heartbeat_start',
+          sender: client.slot,
+          bpm: msg.bpm || 72,
+          timestamp: now,
+        });
+        return;
+      }
+
+      case 'heartbeat_stop': {
+        this.broadcastToPartner(room, client.slot, {
+          type: 'heartbeat_stop',
+          sender: client.slot,
+          timestamp: now,
+        });
+        return;
+      }
+
+      case 'update_listener_names': {
+        const roomRec = this.storage.getRoomById(room.roomId);
+        if (!roomRec) return;
+        const updated = {
+          SAKSHAM: msg.names.SAKSHAM?.trim().slice(0, 24) || roomRec.listenerNames.SAKSHAM,
+          HER: msg.names.HER?.trim().slice(0, 24) || roomRec.listenerNames.HER,
+        };
+        this.storage.updateListenerNames(room.roomId, updated);
+        await this.broadcastRoomState(room);
+        return;
+      }
+
+      case 'reset_listener_names': {
+        this.storage.updateListenerNames(room.roomId, { SAKSHAM: 'Him', HER: 'Her' });
+        await this.broadcastRoomState(room);
+        return;
+      }
+
+      case 'note_create': {
+        const validation = validateSharedNote(msg.text);
+        if (!validation.valid) {
+          this.send(client.ws, { type: 'mutation_rejected', error: validation.error });
+          return;
         }
+        const currentTrack = room.sessionState.track;
+        const note = {
+          id: msg.id || `note-${now}-${Math.random().toString(36).slice(2, 8)}`,
+          author: client.slot,
+          text: validation.sanitized,
+          wordCount: validation.wordCount,
+          createdAt: now,
+          dedicatedTrack: msg.dedicateToCurrentTrack
+            ? {
+                id: currentTrack.id,
+                title: currentTrack.title,
+                artist: currentTrack.artist,
+              }
+            : undefined,
+        };
+        this.storage.addNote(room.roomId, note, MAX_SESSION_NOTES);
+        this.broadcastToRoom(room.roomId, { type: 'note_added', note });
+        return;
+      }
 
-        // Detect track change in Spotify app
-        if (
-          ctrlSpotifyState.item &&
-          ctrlSpotifyState.item.uri &&
-          ctrlSpotifyState.item.uri !== state.track.spotifyUri
-        ) {
-          const item = ctrlSpotifyState.item;
-          state.track = {
-            id: item.id,
-            title: item.name,
-            artist: item.artists.map((a) => a.name).join(', '),
-            durationMs: item.duration_ms,
-            albumArtUrl: item.album?.images?.[0]?.url,
-            sourceType: 'spotify',
-            spotifyUri: item.uri,
-          };
-          state.positionMs = ctrlSpotifyState.progress_ms;
-          state.serverTime = now;
-          state.rev++;
-          stateChanged = true;
+      case 'note_delete': {
+        const deleted = this.storage.deleteNote(room.roomId, msg.id, client.slot);
+        if (deleted) {
+          this.broadcastToRoom(room.roomId, { type: 'note_deleted', id: msg.id });
+        }
+        return;
+      }
 
-          // Play on follower
-          spotifyService.play(follower, {
-            spotifyUri: item.uri,
-            positionMs: state.positionMs,
-            measuredRttMs: this.lastSpotifyCommandRtt,
+      case 'note_clear': {
+        this.storage.clearNotes(room.roomId);
+        this.broadcastToRoom(room.roomId, { type: 'note_cleared' });
+        return;
+      }
+    }
+  }
+
+  private async runRoomTicks(): Promise<void> {
+    const now = Date.now();
+
+    for (const [roomId, room] of this.rooms.entries()) {
+      // 1. Evict idle rooms with no clients after 15 minutes
+      if (room.clients.size === 0) {
+        if (room.lastEmptyAt && now - room.lastEmptyAt >= ROOM_IDLE_EVICT_MS) {
+          this.rooms.delete(roomId);
+        }
+        continue;
+      }
+
+      // 2. Check client liveness (drop stale sockets silent > 45s)
+      let disconnectedAny = false;
+      for (const [slot, client] of room.clients.entries()) {
+        if (now - client.lastPingAt > 45_000) {
+          try {
+            client.ws.terminate();
+          } catch {}
+          room.clients.delete(slot);
+          room.slotOfflineSince[slot] = now;
+          this.storage.updateLastActive(roomId, slot, now);
+          disconnectedAny = true;
+        }
+      }
+      if (disconnectedAny) {
+        if (room.clients.size === 0) {
+          room.lastEmptyAt = now;
+        } else {
+          await this.broadcastRoomState(room);
+        }
+        continue;
+      }
+
+      // 3. Autoplay & 85% next-track pre-resolution for non-Spotify tracks
+      const state = room.sessionState;
+      if (state.playing && state.track.sourceType !== 'spotify' && state.track.durationMs > 0) {
+        const elapsed = Math.max(0, now - state.serverTime);
+        const currentPos = state.positionMs + elapsed;
+
+        // Pre-resolve nextTrack at ~85% so clients can prefetch bytes & transition cleanly even while locked
+        if (currentPos >= state.track.durationMs * 0.85 && room.preResolvedForRev !== state.rev) {
+          room.preResolvedForRev = state.rev;
+          const candidate = pickNextTrackInRoom(
+            this.storage,
+            roomId,
+            state.track.id,
+            room.playbackMode,
+            1
+          );
+          const resolved =
+            (await resolveTrackByKey(this.storage, roomId, computeTrackKey(candidate))) || candidate;
+          room.nextTrackPreview = resolved;
+          this.broadcastToRoom(roomId, {
+            type: 'next_track_ready',
+            forRev: state.rev,
+            nextTrack: resolved,
           });
         }
 
-        if (stateChanged) {
-          appStorage.setSessionState(state);
-          this.broadcastState();
+        // Advance track automatically at end (+500ms cushion)
+        if (currentPos >= state.track.durationMs + 500) {
+          const next =
+            room.nextTrackPreview ||
+            pickNextTrackInRoom(this.storage, roomId, state.track.id, room.playbackMode, 1);
+          const resolved =
+            (await resolveTrackByKey(this.storage, roomId, computeTrackKey(next))) || next;
+          room.nextTrackPreview = null;
+          room.preResolvedForRev = -1;
+          room.sessionState = {
+            ...state,
+            track: resolved,
+            positionMs: 0,
+            playing: true,
+            serverTime: now,
+            rev: state.rev + 1,
+          };
+          this.storage.saveSessionState(roomId, room.sessionState);
+          await this.broadcastRoomState(room);
         }
       }
 
-      // 2. Follower drift check: performed NO MORE than once per 10 seconds!
-      const now = Date.now();
-      if (state.playing && now - this.lastFollowerDriftCheckTime >= 10000) {
-        this.lastFollowerDriftCheckTime = now;
-        const { state: followerSpotifyState } = await spotifyService.getPlaybackState(follower);
-
-        if (followerSpotifyState && followerSpotifyState.is_playing) {
-          const targetFollowerPos = state.positionMs + (now - state.serverTime);
-          const followerDrift = followerSpotifyState.progress_ms - targetFollowerPos;
-
-          // If follower has drifted more than 1500ms, nudge / seek to correct
-          if (Math.abs(followerDrift) > 1500) {
-            spotifyService.seek(follower, targetFollowerPos);
+      // 4. Spotify polling (every 4s, or 8s in slow mode)
+      const pollInterval = spotifyService.getRateLimitSlowMode() ? 8000 : 4000;
+      if (
+        state.track.sourceType === 'spotify' &&
+        state.controller &&
+        !spotifyService.isRateLimited() &&
+        now - room.lastSpotifyPollAt >= pollInterval
+      ) {
+        room.lastSpotifyPollAt = now;
+        spotifyService.clearRateLimitSlowMode();
+        const controller = state.controller;
+        const { state: spState, error } = await spotifyService.getPlaybackState(roomId, controller);
+        if (error?.code === 'RATE_LIMITED') {
+          await this.broadcastRoomState(room, {
+            message: `Sync slowed (Spotify rate limit). Retrying in ${error.retryAfterSeconds}s.`,
+            level: 'warning',
+          });
+        } else if (spState?.item) {
+          const trackChanged = spState.item.uri !== state.track.spotifyUri;
+          const playChanged = spState.is_playing !== state.playing;
+          const expectedPos = state.playing ? state.positionMs + (now - state.serverTime) : state.positionMs;
+          const drift = Math.abs(spState.progress_ms - expectedPos);
+          if (trackChanged || playChanged || drift > 2500) {
+            room.sessionState = {
+              ...state,
+              track: {
+                id: spState.item.id,
+                trackKey: `spotify:${spState.item.uri}`,
+                title: spState.item.name,
+                artist: spState.item.artists.map((a) => a.name).join(', '),
+                durationMs: spState.item.duration_ms,
+                albumArtUrl: spState.item.album?.images?.[0]?.url || '',
+                sourceType: 'spotify',
+                spotifyUri: spState.item.uri,
+              },
+              playing: spState.is_playing,
+              positionMs: spState.progress_ms,
+              serverTime: now,
+              rev: state.rev + 1,
+            };
+            this.storage.saveSessionState(roomId, room.sessionState);
+            await this.broadcastRoomState(room);
+            const follower: UserIdentity = controller === 'SAKSHAM' ? 'HER' : 'SAKSHAM';
+            if (spState.is_playing) {
+              await spotifyService.play(roomId, follower, {
+                spotifyUri: spState.item.uri,
+                positionMs: spState.progress_ms,
+              });
+            } else {
+              await spotifyService.pause(roomId, follower);
+            }
           }
         }
       }
-    }, 4000);
+    }
+
+    this.maybeStopTickLoop();
+  }
+
+  private async dispatchSpotifyAction(
+    room: RoomRuntime,
+    actionType: string,
+    state: SessionState,
+    rttMs: number
+  ): Promise<void> {
+    const targets: UserIdentity[] = ['SAKSHAM', 'HER'];
+    const warnings: string[] = [];
+
+    await Promise.all(
+      targets.map(async (slot) => {
+        const user = this.storage.getSpotifyUser(room.roomId, slot);
+        if (!user?.refreshTokenEncrypted && !user?.accessTokenEncrypted) return;
+
+        let res: { success: boolean; error?: { message: string } };
+        if (actionType === 'pause') {
+          res = await spotifyService.pause(room.roomId, slot);
+        } else if (actionType === 'seek') {
+          res = await spotifyService.seek(room.roomId, slot, state.positionMs);
+        } else {
+          res = await spotifyService.play(room.roomId, slot, {
+            spotifyUri: state.track.spotifyUri,
+            positionMs: state.positionMs,
+            measuredRttMs: rttMs,
+          });
+        }
+        if (!res.success && res.error) {
+          warnings.push(`${slot}: ${res.error.message}`);
+        }
+      })
+    );
+
+    if (warnings.length > 0) {
+      await this.broadcastRoomState(room, { message: warnings.join(' · '), level: 'warning' });
+    }
+  }
+
+  public async broadcastRoomState(
+    roomOrId: RoomRuntime | string,
+    notice?: { message: string; level: 'info' | 'warning' | 'error' }
+  ): Promise<void> {
+    const room = typeof roomOrId === 'string' ? this.rooms.get(roomOrId) : roomOrId;
+    if (!room) return;
+    const rec = this.storage.getRoomById(room.roomId);
+    if (!rec) return;
+
+    // Refresh voice note signed URLs if current track is a voice note
+    let sessionStateToSend = room.sessionState;
+    if (sessionStateToSend.track.sourceType === 'voice' && sessionStateToSend.track.trackKey) {
+      const refreshed = await resolveTrackByKey(
+        this.storage,
+        room.roomId,
+        sessionStateToSend.track.trackKey
+      );
+      if (refreshed) {
+        sessionStateToSend = { ...sessionStateToSend, track: refreshed };
+        room.sessionState = sessionStateToSend;
+      }
+    }
+
+    const payload = {
+      type: 'sync_state',
+      roomId: room.roomId,
+      sessionState: sessionStateToSend,
+      playbackMode: room.playbackMode,
+      spotifyEnabled: rec.spotifyEnabled,
+      partners: {
+        SAKSHAM: room.clients.has('SAKSHAM'),
+        HER: room.clients.has('HER'),
+      },
+      slotOfflineSince: room.slotOfflineSince,
+      lastActive: rec.lastActive,
+      listenerNames: rec.listenerNames,
+      batteries: room.batteries,
+      users: spotifyService.getRoomUsersPublicStatus(room.roomId),
+      drawingStrokes: this.storage.listStrokes(room.roomId),
+      sharedNotes: this.storage.listNotes(room.roomId),
+      notice,
+    };
+
+    this.broadcastToRoom(room.roomId, payload);
+  }
+
+  public broadcastToRoom(roomId: string, payload: unknown): void {
+    const room = this.rooms.get(roomId);
+    if (!room) return;
+    const raw = JSON.stringify(payload);
+    for (const client of room.clients.values()) {
+      if (client.ws.readyState === WebSocket.OPEN) {
+        client.ws.send(raw);
+      }
+    }
+  }
+
+  private broadcastToPartner(room: RoomRuntime, senderSlot: UserIdentity, payload: unknown): void {
+    const partnerSlot: UserIdentity = senderSlot === 'SAKSHAM' ? 'HER' : 'SAKSHAM';
+    const partner = room.clients.get(partnerSlot);
+    if (partner && partner.ws.readyState === WebSocket.OPEN) {
+      partner.ws.send(JSON.stringify(payload));
+    }
+  }
+
+  public switchRoomToTestSource(roomId: string): void {
+    const room = this.getOrLoadRoom(roomId);
+    if (!room) return;
+    room.sessionState = {
+      ...room.sessionState,
+      track: { ...DEFAULT_TEST_TRACK, trackKey: `builtin:${DEFAULT_TEST_TRACK.id}` },
+      playing: false,
+      positionMs: 0,
+      serverTime: Date.now(),
+      rev: room.sessionState.rev + 1,
+    };
+    this.storage.saveSessionState(roomId, room.sessionState);
+    void this.broadcastRoomState(room, { message: 'Switched back to built-in Web Audio', level: 'info' });
+  }
+
+  public disconnectDevice(roomId: string, deviceId: string, reason = 'Signed out'): void {
+    const room = this.rooms.get(roomId);
+    if (!room) return;
+    for (const [slot, client] of room.clients.entries()) {
+      if (client.deviceId === deviceId) {
+        try {
+          client.ws.close(4001, reason);
+        } catch {}
+        room.clients.delete(slot);
+      }
+    }
+  }
+
+  public disconnectRoom(roomId: string, reason = 'Room deleted'): void {
+    const room = this.rooms.get(roomId);
+    if (!room) return;
+    for (const client of room.clients.values()) {
+      try {
+        client.ws.close(4001, reason);
+      } catch {}
+    }
+    room.clients.clear();
+    this.rooms.delete(roomId);
+    this.maybeStopTickLoop();
+  }
+
+  public getActiveRoomCount(): number {
+    return this.rooms.size;
+  }
+
+  private send(ws: WebSocket, payload: unknown): void {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  }
+
+  public shutdown(): void {
+    if (this.tickInterval) {
+      clearInterval(this.tickInterval);
+      this.tickInterval = null;
+    }
+    try {
+      for (const clientWs of this.wss.clients) {
+        clientWs.terminate();
+      }
+      this.wss.close();
+    } catch {}
+    safeLog('info', 'SyncServer shut down cleanly');
   }
 }
-
-export const syncServer = new SyncServer();

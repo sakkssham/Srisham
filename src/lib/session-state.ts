@@ -7,15 +7,19 @@ export type UserIdentity = 'SAKSHAM' | 'HER';
 
 export interface TrackMetadata {
   id: string;
+  trackKey?: string;
   title: string;
   artist: string;
   durationMs: number;
   albumArtUrl?: string;
-  sourceType: 'test' | 'spotify' | 'stream';
+  sourceType: 'test' | 'spotify' | 'stream' | 'voice';
   audioUrl?: string;
   spotifyUri?: string;
   genre?: string;
   lyrics?: string[];
+  isAdded?: boolean;
+  isVoiceNote?: boolean;
+  voiceNoteId?: string;
 }
 
 export interface SessionState {
@@ -34,6 +38,7 @@ export interface SessionState {
 export interface PlaybackMutation {
   type: 'play' | 'pause' | 'seek' | 'change_track';
   positionMs?: number;
+  trackKey?: string;
   track?: TrackMetadata;
 }
 

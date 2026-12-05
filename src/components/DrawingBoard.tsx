@@ -63,6 +63,7 @@ export const DrawingBoard: React.FC<DrawingBoardProps> = ({
   const [selectedColor, setSelectedColor] = useState<string>('#60a5fa');
   const [selectedWidthIndex, setSelectedWidthIndex] = useState<number>(1); // medium default
   const [isDrawing, setIsDrawing] = useState<boolean>(false);
+  const [confirmClear, setConfirmClear] = useState<boolean>(false);
 
   const currentStrokeId = useRef<string>('');
   const currentStrokePoints = useRef<DrawingPoint[]>([]);
@@ -514,14 +515,36 @@ export const DrawingBoard: React.FC<DrawingBoardProps> = ({
             <Undo2 className="w-4 h-4 stroke-[1.75]" />
           </button>
 
-          <button
-            type="button"
-            onClick={onClear}
-            aria-label="Clear canvas"
-            className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full hover:bg-white/[0.10] text-white/64 hover:text-white/95 flex items-center justify-center cursor-pointer glass-press"
-          >
-            <Trash2 className="w-4 h-4 stroke-[1.75]" />
-          </button>
+          {confirmClear ? (
+            <div className="flex items-center gap-1 pl-1">
+              <button
+                type="button"
+                onClick={() => setConfirmClear(false)}
+                className="px-2.5 py-1.5 min-h-[36px] rounded-full text-[11px] font-medium text-white/75 hover:bg-white/[0.10] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClear();
+                  setConfirmClear(false);
+                }}
+                className="px-2.5 py-1.5 min-h-[36px] rounded-full text-[11px] font-medium bg-rose-500/80 text-white hover:bg-rose-500 cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmClear(true)}
+              aria-label="Clear canvas"
+              className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full hover:bg-white/[0.10] text-white/64 hover:text-white/95 flex items-center justify-center cursor-pointer glass-press"
+            >
+              <Trash2 className="w-4 h-4 stroke-[1.75]" />
+            </button>
+          )}
         </div>
       </div>
     </div>

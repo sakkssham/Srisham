@@ -4,22 +4,34 @@
  */
 
 import React, { useState } from 'react';
-import { Battery, BatteryCharging, Check, Link as LinkIcon, Minus, Plus } from 'lucide-react';
+import {
+  Battery,
+  BatteryCharging,
+  Check,
+  Link as LinkIcon,
+  Minus,
+  Plus,
+  ShieldCheck,
+  Radio,
+  Crown,
+} from 'lucide-react';
 import type { UserIdentity, SessionState } from '../../lib/session-state.js';
 import type { PartnerStatus } from '../../hooks/useSyncConnection.js';
 import type { DeviceBatteryInfo } from '../../lib/battery.js';
+import type { BackgroundPlaybackDiagnostics } from '../../hooks/useAudioPlayer.js';
 import { formatTimeAgo, formatTimeAgoCompact } from '../../lib/time-ago.js';
 import { LiquidGlassSheet } from '../ui/LiquidGlassSheet.js';
 import { LiquidGlassPage } from '../ui/LiquidGlassPage.js';
+import { apiJson } from '../../lib/api-client.js';
 
 interface TogetherStatusViewProps {
   isOpen: boolean;
   onClose: () => void;
   variant?: 'page' | 'sheet' | 'panel';
   myIdentity: UserIdentity;
-  pairingSecret: string;
   sessionState: SessionState;
   partners: PartnerStatus;
+  slotOfflineSince?: Record<UserIdentity, number | null>;
   lastActive?: Record<UserIdentity, number | null>;
   batteries: Record<UserIdentity, DeviceBatteryInfo | null>;
   partnerBattery: DeviceBatteryInfo | null;
@@ -28,24 +40,27 @@ interface TogetherStatusViewProps {
   rtt: number;
   offset: number;
   delayTrimMs: number;
+  playbackDiagnostics?: BackgroundPlaybackDiagnostics;
   onDelayTrimChange: (val: number) => void;
   onUpdateMyBattery: (battery: Partial<DeviceBatteryInfo>) => void;
   onSelectChoice: (choice: UserIdentity) => void;
+  onTakeoverHost?: () => void;
   onOpenNames: () => void;
 }
 
 /**
  * Calm Apple Liquid Glass "Together" page for shared sync status,
- * earphone latency trim, device battery, and private login link.
+ * earphone latency trim, device battery, one-time invite link,
+ * host takeover, and lock-screen background playback diagnostics.
  */
 export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
   isOpen,
   onClose,
   variant = 'page',
   myIdentity,
-  pairingSecret,
   sessionState,
   partners,
+  slotOfflineSince,
   lastActive,
   batteries,
   partnerBattery,
@@ -54,12 +69,15 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
   rtt,
   offset,
   delayTrimMs,
+  playbackDiagnostics,
   onDelayTrimChange,
   onUpdateMyBattery,
   onSelectChoice,
+  onTakeoverHost,
   onOpenNames,
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
   const [showBatteryPicker, setShowBatteryPicker] = useState(false);
 
   const partnerIdentity: UserIdentity = myIdentity === 'SAKSHAM' ? 'HER' : 'SAKSHAM';
@@ -69,12 +87,32 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
   const partnerName = partnerIdentity === 'HER' ? herName : sakshamName;
   const liveGapMs = partnerIsConnected ? (rtt ? rtt / 2 : 8.5).toFixed(1) : null;
 
-  const handleCopyHerLink = () => {
-    const herUrl = `${window.location.origin}/?device=her&secret=${encodeURIComponent(pairingSecret)}`;
-    navigator.clipboard.writeText(herUrl).then(() => {
+  // Allow host takeover when current host is partner and partner has been offline >= 30s
+  const partnerOfflineSince = slotOfflineSince?.[partnerIdentity] ?? lastActive?.[partnerIdentity] ?? null;
+  const canTakeoverHost =
+    sessionState.controller === partnerIdentity &&
+    !partnerIsConnected &&
+    partnerOfflineSince !== null &&
+    Date.now() - partnerOfflineSince >= 30_000;
+
+  const handleCopyInviteLink = async () => {
+    setInviteError(null);
+    try {
+      const { ok, data } = await apiJson('/api/rooms/invite', {
+        method: 'POST',
+        body: JSON.stringify({ targetSlot: partnerIdentity }),
+      });
+      if (!ok || !data.inviteToken) {
+        setInviteError(data.error || 'Could not generate invite link');
+        return;
+      }
+      const inviteUrl = `${window.location.origin}/?invite=${encodeURIComponent(data.inviteToken)}`;
+      await navigator.clipboard.writeText(inviteUrl);
       setCopiedLink(true);
-      window.setTimeout(() => setCopiedLink(false), 2400);
-    });
+      window.setTimeout(() => setCopiedLink(false), 2600);
+    } catch {
+      setInviteError('Could not copy invite link');
+    }
   };
 
   const renderBattery = (identity: UserIdentity, fallbackLevel: number) => {
@@ -82,7 +120,8 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
     const isOnline = Boolean(partners[identity]);
     const bat = batteries[identity] || (isMe ? myBattery : partnerBattery);
     const isStale = bat?.updatedAt ? Date.now() - bat.updatedAt > 24 * 60 * 60 * 1000 : false;
-    const level = bat && typeof bat.level === 'number' && !isStale ? bat.level : isOnline ? fallbackLevel : null;
+    const level =
+      bat && typeof bat.level === 'number' && !isStale ? bat.level : isOnline ? fallbackLevel : null;
     const isCharging = bat?.charging;
 
     if (level === null) {
@@ -115,7 +154,7 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
 
   const body = (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6 pt-1 pb-2">
-      {/* Left Column: Sync Gap + Earphone Trim */}
+      {/* Left Column: Sync Gap + Earphone Trim + Background Playback Check */}
       <div className="space-y-5">
         <div className="liquid-glass-inner p-5 rounded-[24px] flex items-end justify-between gap-4">
           <div>
@@ -140,8 +179,8 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
           </div>
 
           <div className="text-right text-[12px] tabular-nums text-white/50 space-y-0.5">
-            <div>Ping {Math.round(rtt || 18)} ms</div>
-            <div>Offset {Math.round(offset || 2)} ms</div>
+            <div>Ping {Math.round(rtt || 0)} ms</div>
+            <div>Offset {Math.round(offset || 0)} ms</div>
           </div>
         </div>
 
@@ -150,7 +189,7 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
           <div className="flex items-center justify-between gap-4 pt-1">
             <button
               type="button"
-              onClick={() => onDelayTrimChange(Math.max(-200, delayTrimMs - 5))}
+              onClick={() => onDelayTrimChange(Math.max(-500, delayTrimMs - 5))}
               aria-label="Decrease earphone trim by 5 milliseconds"
               className="liquid-glass-inner glass-press w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-white/88 cursor-pointer"
             >
@@ -166,7 +205,7 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
 
             <button
               type="button"
-              onClick={() => onDelayTrimChange(Math.min(200, delayTrimMs + 5))}
+              onClick={() => onDelayTrimChange(Math.min(500, delayTrimMs + 5))}
               aria-label="Increase earphone trim by 5 milliseconds"
               className="liquid-glass-inner glass-press w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-white/88 cursor-pointer"
             >
@@ -174,9 +213,69 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Phase 4: Background Playback Check diagnostics */}
+        {playbackDiagnostics && (
+          <div className="liquid-glass-inner p-5 rounded-[24px] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="type-micro flex items-center gap-1.5">
+                <Radio className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                <span>Background Playback Check</span>
+              </span>
+              <span
+                className="text-[11px] font-medium"
+                style={{
+                  color:
+                    playbackDiagnostics.sourceMode === 'spotify'
+                      ? '#34d399'
+                      : 'var(--accent)',
+                }}
+              >
+                {playbackDiagnostics.lockScreenReliability}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-[12px]">
+              <div className="p-2.5 rounded-[14px] bg-white/[0.03]">
+                <div className="text-white/48 text-[11px]">App Mode</div>
+                <div className="text-white/90 font-medium mt-0.5">
+                  {playbackDiagnostics.isStandalonePwa ? 'Installed PWA' : 'Browser Tab'}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-[14px] bg-white/[0.03]">
+                <div className="text-white/48 text-[11px]">Lock Controls</div>
+                <div className="text-white/90 font-medium mt-0.5">
+                  {playbackDiagnostics.mediaSessionSupported ? 'Media Session On' : 'Unsupported'}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-[14px] bg-white/[0.03]">
+                <div className="text-white/48 text-[11px]">Audio Graph</div>
+                <div className="text-white/90 font-medium mt-0.5">
+                  {playbackDiagnostics.visualEffectsFull ? 'Full (Opt-in)' : 'iOS-Safe Direct'}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-[14px] bg-white/[0.03]">
+                <div className="text-white/48 text-[11px]">Wake Lock</div>
+                <div className="text-white/90 font-medium mt-0.5">
+                  {playbackDiagnostics.wakeLockActive
+                    ? 'Screen Awake'
+                    : playbackDiagnostics.keepScreenOn
+                    ? 'Ready'
+                    : 'Off'}
+                </div>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-white/52 leading-relaxed">
+              {playbackDiagnostics.isIos
+                ? 'On iPhone, single-track lock-screen playback works best via direct audio; track switches while locked are best-effort in iOS Safari. Spotify Connect plays reliably when locked.'
+                : 'Android Chrome supports background audio and lock-screen controls. Keep SyncTwo installed to your home screen for best reliability.'}
+            </p>
+          </div>
+        )}
       </div>
 
-      {/* Right Column: Listeners + Private Link */}
+      {/* Right Column: Listeners + Host Takeover + One-Time Invite Link */}
       <div className="space-y-5">
         <div className="liquid-glass-inner p-5 rounded-[24px] space-y-4">
           <div className="flex items-center justify-between">
@@ -232,13 +331,13 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-3 shrink-0">
-                    {!isDJ && person.id === 'HER' && (
+                    {!isDJ && (
                       <button
                         type="button"
-                        onClick={() => onSelectChoice('HER')}
+                        onClick={() => onSelectChoice(person.id)}
                         className="text-[11px] font-medium text-white/58 hover:text-white/92 cursor-pointer"
                       >
-                        Make host
+                        Vote host
                       </button>
                     )}
                     {renderBattery(person.id, person.fallbackBat)}
@@ -247,6 +346,17 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
               );
             })}
           </div>
+
+          {canTakeoverHost && onTakeoverHost && (
+            <button
+              type="button"
+              onClick={onTakeoverHost}
+              className="liquid-glass-inner glass-press w-full py-2.5 px-4 min-h-[42px] rounded-full text-[12px] font-medium text-white/92 flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Crown className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+              <span>Take over as host ({partnerName} offline &gt;30s)</span>
+            </button>
+          )}
 
           {showBatteryPicker && (
             <div className="pt-2 flex items-center gap-1.5">
@@ -274,21 +384,31 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={handleCopyHerLink}
-          className="liquid-glass-inner glass-press w-full py-4 px-5 min-h-[52px] rounded-full flex items-center justify-between text-[13px] font-medium text-white/90 cursor-pointer"
-        >
-          <span className="flex items-center gap-2.5">
-            {copiedLink ? (
-              <Check className="w-4 h-4 stroke-[2]" style={{ color: 'var(--accent)' }} />
-            ) : (
-              <LinkIcon className="w-4 h-4 stroke-[1.75] text-white/64" />
-            )}
-            <span>{copiedLink ? 'Private link copied' : `Copy ${herName}’s private link`}</span>
-          </span>
-          <span className="text-[11px] text-white/44">Private</span>
-        </button>
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={handleCopyInviteLink}
+            className="liquid-glass-inner glass-press w-full py-4 px-5 min-h-[52px] rounded-full flex items-center justify-between text-[13px] font-medium text-white/90 cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              {copiedLink ? (
+                <Check className="w-4 h-4 stroke-[2]" style={{ color: 'var(--accent)' }} />
+              ) : (
+                <LinkIcon className="w-4 h-4 stroke-[1.75] text-white/64" />
+              )}
+              <span>
+                {copiedLink
+                  ? 'One-time invite link copied'
+                  : `Copy 24h invite link for ${partnerName}`}
+              </span>
+            </span>
+            <span className="text-[11px] text-white/44 flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Single-use
+            </span>
+          </button>
+          {inviteError && <p className="text-[12px] text-rose-300 px-2">{inviteError}</p>}
+        </div>
       </div>
     </div>
   );

@@ -16,9 +16,23 @@ if (!process.execArgv.some((a) => a.includes('tsx')) && !process.env.__TSX_BOOTS
     stdio: 'inherit',
     env: process.env,
   });
-  child.on('exit', (code) => {
+  process.on('SIGTERM', () => {
+    if (!child.killed) child.kill('SIGTERM');
+  });
+  process.on('SIGINT', () => {
+    if (!child.killed) child.kill('SIGINT');
+  });
+  child.on('error', (err) => {
+    console.error('[SyncTwo] Failed to bootstrap server process:', err);
+    process.exit(1);
+  });
+  child.on('exit', (code, signal) => {
+    if (signal) {
+      process.exit(1);
+    }
     process.exit(code ?? 0);
   });
 } else {
-  await import('./src/server/main-server.js');
+  const { startServer } = await import('./src/server/main-server.js');
+  await startServer();
 }

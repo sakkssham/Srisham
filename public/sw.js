@@ -1,38 +1,53 @@
-// SyncTwo Service Worker - Cache App Shell Only (never cache /api/ or ws)
-const CACHE_NAME = 'synctwo-shell-v1';
+// SyncTwo Service Worker — Cache App Shell Only
+// Never caches /api/, /api/media/, /ws, or authenticated private room data.
+const CACHE_NAME = 'synctwo-shell-v2';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
   '/icon.svg',
-  '/icon-192.png'
+  '/icon-192.png',
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(SHELL_ASSETS))
+      .catch(() => undefined)
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys.map((key) => {
-          if (key !== CACHE_NAME) {
-            return caches.delete(key);
-          }
-        })
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys.map((key) => {
+            if (key !== CACHE_NAME) {
+              return caches.delete(key);
+            }
+            return undefined;
+          })
+        )
       )
-    ).then(() => self.clients.claim())
+      .then(() => self.clients.claim())
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // Never cache API requests, WebSocket upgrades, or external Spotify endpoints
+  // Never cache API calls, voice note media, WebSockets, or cross-origin requests
   if (
+    url.origin !== self.location.origin ||
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/ws') ||
     url.protocol === 'ws:' ||
@@ -42,11 +57,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network first for HTML, Cache first for known static assets with network fallback
+  // Network-first for navigation & JS/CSS shell assets with offline fallback
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        // If valid response and same-origin static file, update cache
         if (response && response.status === 200 && response.type === 'basic') {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));

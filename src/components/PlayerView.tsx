@@ -3,7 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useRef,
+  useMemo,
+  useCallback,
+  lazy,
+  Suspense,
+} from 'react';
 import {
   UserIdentity,
   SessionState,
@@ -11,12 +19,40 @@ import {
   TrackMetadata,
 } from '../lib/session-state.js';
 import { DriftEvaluation } from '../lib/sync-clock.js';
-import { ConnectionState, PartnerStatus, SyncNotice } from '../hooks/useSyncConnection.js';
-import { Play, Pause, RotateCcw, RotateCw, Heart, AlertCircle } from 'lucide-react';
+import {
+  ConnectionState,
+  PartnerStatus,
+  SyncNotice,
+  PlaybackMode,
+  VoiceNoteEvent,
+} from '../hooks/useSyncConnection.js';
+import type { BackgroundPlaybackDiagnostics } from '../hooks/useAudioPlayer.js';
+import type {
+  RoomAddedTrack,
+  RoomLikesState,
+  RoomVoiceNoteItem,
+} from '../hooks/useRoomMediaData.js';
+import {
+  Play,
+  Pause,
+  RotateCcw,
+  RotateCw,
+  Heart,
+  AlertCircle,
+  Download,
+  Check,
+  SkipBack,
+  SkipForward,
+  Shuffle,
+  Repeat,
+  Repeat1,
+  ListMusic,
+  WifiOff,
+  Bookmark,
+} from 'lucide-react';
 
 import { DeviceBatteryInfo } from '../lib/battery.js';
-import { AppTheme, VisualizerStyle, AudioEqPreset, CustomizationModal } from './CustomizationModal.js';
-import { DrawingBoard } from './DrawingBoard.js';
+import type { AppTheme, VisualizerStyle, AudioEqPreset } from './CustomizationModal.js';
 import { TrackProgressBar } from './player/TrackProgressBar.js';
 import { AlbumArtworkStage } from './player/AlbumArtworkStage.js';
 import { AmbientArtBackdrop } from './player/AmbientArtBackdrop.js';
@@ -24,12 +60,10 @@ import { PresenceHeader } from './player/PresenceHeader.js';
 import { VolumePillControl } from './player/VolumePillControl.js';
 import { OverflowMarqueeText } from './player/OverflowMarqueeText.js';
 import { LaunchOverlay } from './player/LaunchOverlay.js';
-import { TogetherStatusView } from './player/TogetherStatusView.js';
 import { MiniPlayerBar } from './player/MiniPlayerBar.js';
-import { ListenerNamesModal } from './ListenerNamesModal.js';
+import { UpNextQueueSheet } from './player/UpNextQueueSheet.js';
+import { GestureHintsOverlay } from './player/GestureHintsOverlay.js';
 import { FloatingLiquidDock, DockActionId } from './FloatingLiquidDock.js';
-import { SharedNotesDrawer } from './SharedNotesDrawer.js';
-import { MusicBrowserModal } from './MusicBrowserModal.js';
 import { LiquidGlassPage } from './ui/LiquidGlassPage.js';
 import { DrawingStroke, LiveCursor, ActiveStrokeUpdate } from '../lib/drawing-types.js';
 import type { SharedNote } from '../lib/shared-notes.js';
@@ -39,6 +73,13 @@ import { deriveTrackMood } from '../lib/track-mood.js';
 import { MOOD_ATMOSPHERE_MODULATION } from '../lib/album-art-backdrop.js';
 import { useAlbumArtBackdrop } from '../hooks/useAlbumArtBackdrop.js';
 import { useLiquidGlassCapabilities } from '../hooks/useLiquidGlassCapabilities.js';
+import { useGyroscopeGlassGlint } from '../hooks/useGyroscopeGlassGlint.js';
+import { resolveAdjacentTracks } from '../lib/playlist-nav.js';
+import {
+  renderKeepsakePostcard,
+  saveKeepsakeBlob,
+  buildKeepsakeFilename,
+} from '../lib/canvas-keepsake.js';
 import {
   triggerHeartbeatHaptic,
   startHeartbeatHapticStream,
@@ -47,12 +88,34 @@ import {
 } from '../lib/haptic-heartbeat.js';
 import { formatTimeAgoCompact } from '../lib/time-ago.js';
 
+// Code-split secondary pages with React.lazy for fast initial Listen load
+const LazyMusicBrowserModal = lazy(() =>
+  import('./MusicBrowserModal.js').then((m) => ({ default: m.MusicBrowserModal }))
+);
+const LazyDrawingBoard = lazy(() =>
+  import('./DrawingBoard.js').then((m) => ({ default: m.DrawingBoard }))
+);
+const LazySharedNotesDrawer = lazy(() =>
+  import('./SharedNotesDrawer.js').then((m) => ({ default: m.SharedNotesDrawer }))
+);
+const LazyCustomizationModal = lazy(() =>
+  import('./CustomizationModal.js').then((m) => ({ default: m.CustomizationModal }))
+);
+const LazyListenerNamesModal = lazy(() =>
+  import('./ListenerNamesModal.js').then((m) => ({ default: m.ListenerNamesModal }))
+);
+const LazyTogetherStatusView = lazy(() =>
+  import('./player/TogetherStatusView.js').then((m) => ({ default: m.TogetherStatusView }))
+);
+
 interface PlayerViewProps {
   myIdentity: UserIdentity;
-  pairingSecret: string;
   connectionState: ConnectionState;
   sessionState: SessionState;
+  playbackMode: PlaybackMode;
+  spotifyEnabled: boolean;
   partners: PartnerStatus;
+  slotOfflineSince: Record<UserIdentity, number | null>;
   lastActive?: Record<UserIdentity, number | null>;
   batteries: Record<UserIdentity, DeviceBatteryInfo | null>;
   partnerBattery: DeviceBatteryInfo | null;
@@ -70,6 +133,28 @@ interface PlayerViewProps {
   delayTrimMs: number;
   volume: number;
   isAudioUnlocked: boolean;
+  wasInterrupted: boolean;
+  onResumeInterrupted: () => void;
+  playbackDiagnostics: BackgroundPlaybackDiagnostics;
+  visualEffectsFull: boolean;
+  fullPlaylist: TrackMetadata[];
+  addedTracks: RoomAddedTrack[];
+  addedTrackKeySet: Set<string>;
+  likesState: RoomLikesState;
+  voiceNotes: RoomVoiceNoteItem[];
+  voiceStorageUsedBytes: number;
+  voiceStorageLimitBytes: number;
+  loadingVoiceNotes: boolean;
+  lastVoiceNoteEvent: VoiceNoteEvent | null;
+  isLikedByMe: (track: TrackMetadata) => boolean;
+  isLikedByPartner: (track: TrackMetadata) => boolean;
+  onToggleLike: (track: TrackMetadata) => Promise<boolean> | void;
+  onRemoveAddedTrack: (trackKey: string) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteVoiceNote: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onRefreshLibrary: () => void;
+  onRefreshVoiceNotes: () => void;
+  onChangePlaybackMode: (mode: Partial<PlaybackMode>) => void;
+  onTakeoverHost: () => void;
   theme: AppTheme;
   onChangeTheme: (theme: AppTheme) => void;
   glassMood?: LiquidGlassMood;
@@ -132,11 +217,26 @@ function readPageFromHash(): ActivePageId {
   return VALID_PAGES.has(raw) ? (raw as ActivePageId) : 'player';
 }
 
+const PageSkeleton: React.FC = () => (
+  <div className="liquid-glass rounded-[32px] p-6 flex-1 flex flex-col gap-4" aria-hidden="true">
+    <div className="h-6 w-36 skeleton-bar" />
+    <div className="h-4 w-56 skeleton-bar" />
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+      {[0, 1, 2, 3].map((i) => (
+        <div key={i} className="h-16 rounded-[18px] skeleton-bar" />
+      ))}
+    </div>
+  </div>
+);
+
 export const PlayerView: React.FC<PlayerViewProps> = ({
   myIdentity,
-  pairingSecret,
+  connectionState,
   sessionState,
+  playbackMode,
+  spotifyEnabled,
   partners,
+  slotOfflineSince,
   lastActive,
   batteries,
   partnerBattery,
@@ -150,6 +250,28 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   delayTrimMs,
   volume,
   isAudioUnlocked,
+  wasInterrupted,
+  onResumeInterrupted,
+  playbackDiagnostics,
+  visualEffectsFull,
+  fullPlaylist,
+  addedTracks,
+  addedTrackKeySet,
+  likesState,
+  voiceNotes,
+  voiceStorageUsedBytes,
+  voiceStorageLimitBytes,
+  loadingVoiceNotes,
+  lastVoiceNoteEvent,
+  isLikedByMe,
+  isLikedByPartner,
+  onToggleLike,
+  onRemoveAddedTrack,
+  onDeleteVoiceNote,
+  onRefreshLibrary,
+  onRefreshVoiceNotes,
+  onChangePlaybackMode,
+  onTakeoverHost,
   theme,
   onChangeTheme,
   glassMood = 'auto',
@@ -195,6 +317,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 }) => {
   // Detect SVG refraction support & auto-protect 60fps on mid-range phones
   useLiquidGlassCapabilities();
+  // Physical tilt-reactive Liquid Glass specular glint (Gyroscope on mobile, pointer on desktop)
+  useGyroscopeGlassGlint();
 
   const partnerIdentity: UserIdentity = myIdentity === 'SAKSHAM' ? 'HER' : 'SAKSHAM';
   const partnerIsConnected = Boolean(partners[partnerIdentity]);
@@ -204,8 +328,22 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const partnerDisplayName = partnerIdentity === 'HER' ? herDisplayName : sakshamDisplayName;
   const partnerPronoun = partnerIdentity === 'HER' ? 'She' : 'He';
 
-  // Dedicated full-screen page state synced to URL hash (#/player, #/library, #/canvas, #/notes, #/mood, #/names, #/together)
   const [activePage, setActivePage] = useState<ActivePageId>(() => readPageFromHash());
+  const [showQueueSheet, setShowQueueSheet] = useState<boolean>(false);
+  const [isBrowserOnline, setIsBrowserOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+
+  useEffect(() => {
+    const goOnline = () => setIsBrowserOnline(true);
+    const goOffline = () => setIsBrowserOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
 
   const navigateToPage = useCallback((page: ActivePageId) => {
     setIsFocusMode(false);
@@ -245,13 +383,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const [isHeartBeating, setIsHeartBeating] = useState<boolean>(false);
   const [partnerHeartPulse, setPartnerHeartPulse] = useState<boolean>(false);
 
-  // Warm personal partner toast ("He pressed play", auto-dismisses after 2.5s)
   const [partnerToast, setPartnerToast] = useState<string | null>(null);
   const partnerToastTimerRef = useRef<number | null>(null);
   const lastLocalMutationAtRef = useRef<number>(0);
   const prevSessionRef = useRef<{ playing: boolean; trackId: string; rev: number } | null>(null);
 
-  // Touch-point liquid ripple on primary Play/Pause lens
   const [playRipple, setPlayRipple] = useState<{ id: number; x: number; y: number } | null>(null);
 
   const showToast = useCallback((message: string) => {
@@ -259,10 +395,22 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     if (partnerToastTimerRef.current) window.clearTimeout(partnerToastTimerRef.current);
     partnerToastTimerRef.current = window.setTimeout(() => {
       setPartnerToast(null);
-    }, 2500);
+    }, 2800);
   }, []);
 
-  // Detect partner play/pause/track changes purely from synced sessionState (zero sync changes)
+  // Partner voice note toast
+  useEffect(() => {
+    if (
+      lastVoiceNoteEvent &&
+      lastVoiceNoteEvent.action === 'added' &&
+      lastVoiceNoteEvent.voiceNote &&
+      lastVoiceNoteEvent.voiceNote.uploadedBy !== myIdentity
+    ) {
+      showToast(`${partnerDisplayName} shared a voice note: ${lastVoiceNoteEvent.voiceNote.title}`);
+    }
+  }, [lastVoiceNoteEvent, myIdentity, partnerDisplayName, showToast]);
+
+  // Detect partner play/pause/track changes purely from synced sessionState
   useEffect(() => {
     const prev = prevSessionRef.current;
     prevSessionRef.current = {
@@ -281,7 +429,6 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
   }, [sessionState.playing, sessionState.track.id, sessionState.track.title, sessionState.rev, partnerPronoun, showToast]);
 
-  // Mark notes seen whenever on the dedicated Notes page
   const isNotesVisible = activePage === 'notes';
 
   useEffect(() => {
@@ -304,11 +451,12 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     return sharedNotes.filter((n) => n.author !== myIdentity && !seenNoteIds.has(n.id)).length;
   }, [isNotesVisible, sharedNotes, myIdentity, seenNoteIds]);
 
-  // Escape exits focus mode or returns from sub-pages to player
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (isFocusMode) {
+      if (showQueueSheet) {
+        setShowQueueSheet(false);
+      } else if (isFocusMode) {
         setIsFocusMode(false);
       } else if (activePage !== 'player' && !isSettingsOpen) {
         const tag = (document.activeElement?.tagName || '').toLowerCase();
@@ -319,7 +467,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isFocusMode, activePage, isSettingsOpen, navigateToPage]);
+  }, [showQueueSheet, isFocusMode, activePage, isSettingsOpen, navigateToPage]);
 
   const holdTimerRef = useRef<number | null>(null);
   const heartBeatTimeoutRef = useRef<number | null>(null);
@@ -334,13 +482,13 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const track = sessionState.track;
   const isPlaying = sessionState.playing;
   const durationMs = track.durationMs || 308000;
+  const currentLikedByMe = isLikedByMe(track);
+  const currentLikedByPartner = isLikedByPartner(track);
 
-  // Dynamic album art color extraction & WCAG-safe CSS tokens (--accent, --accent-soft, --glow)
   const albumBackdrop = useAlbumArtBackdrop(track, ambientAtmosphere);
   const activeAtmosphereProfileLabel =
     MOOD_ATMOSPHERE_MODULATION[deriveTrackMood(track).id]?.label;
 
-  // Find latest shared note dedicated to the current song (if enabled)
   const dedicatedNote = useMemo(() => {
     if (!showLyrics) return null;
     for (let i = sharedNotes.length - 1; i >= 0; i--) {
@@ -356,7 +504,6 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
       : listenerNames[dedicatedNote.author] || (dedicatedNote.author === 'HER' ? 'Her' : 'Him')
     : undefined;
 
-  // Partner live heartbeat receiver
   useEffect(() => {
     if (partnerHeartbeat.active) {
       const stopStream = startHeartbeatHapticStream({
@@ -382,7 +529,6 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
   }, [partnerHeartbeat.active, partnerHeartbeat.bpm]);
 
-  // Partner heart reaction: subtle haptic + pulse around partner's presence dot + quiet toast
   useEffect(() => {
     if (incomingHeart && incomingHeart.sender !== myIdentity) {
       triggerHeartbeatHaptic({ pattern: 'physiological', strength: 'normal' });
@@ -513,6 +659,102 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     [onSelectTrack]
   );
 
+  const { prevTrack, nextTrack } = useMemo(
+    () => resolveAdjacentTracks(track.trackKey || track.id, fullPlaylist),
+    [track.id, track.trackKey, fullPlaylist]
+  );
+
+  const handleSwipeNextTrack = useCallback(() => {
+    if (playbackMode.shuffle && fullPlaylist.length > 1) {
+      const pool = fullPlaylist.filter((t) => t.id !== track.id);
+      const randomPick = pool[Math.floor(Math.random() * pool.length)];
+      if (randomPick) {
+        handleSelectTrackWrapped(randomPick);
+        return;
+      }
+    }
+    handleSelectTrackWrapped(nextTrack);
+  }, [handleSelectTrackWrapped, nextTrack, playbackMode.shuffle, fullPlaylist, track.id]);
+
+  const handleSwipePrevTrack = useCallback(() => {
+    handleSelectTrackWrapped(prevTrack);
+  }, [handleSelectTrackWrapped, prevTrack]);
+
+  const cycleRepeatMode = () => {
+    const next =
+      playbackMode.repeat === 'off'
+        ? 'all'
+        : playbackMode.repeat === 'all'
+        ? 'one'
+        : 'off';
+    onChangePlaybackMode({ repeat: next });
+  };
+
+  const handleToggleCurrentLike = async () => {
+    const nowLiked = await onToggleLike(track);
+    if (nowLiked && currentLikedByPartner) {
+      showToast(`Both of you like ${track.title}`);
+    }
+  };
+
+  // Shared Canvas Keepsake Postcard Export state & handler
+  const [keepsakeStatus, setKeepsakeStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const keepsakeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (keepsakeTimerRef.current) window.clearTimeout(keepsakeTimerRef.current);
+    };
+  }, []);
+
+  const handleSaveMoment = useCallback(async () => {
+    if (keepsakeStatus === 'saving') return;
+    setKeepsakeStatus('saving');
+
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(12);
+      } catch {}
+    }
+
+    try {
+      const now = new Date();
+      const blob = await renderKeepsakePostcard({
+        strokes: drawingStrokes,
+        partnerActiveStroke,
+        trackTitle: track.title,
+        trackArtist: track.artist,
+        albumArtUrl: track.albumArtUrl,
+        accentColor: albumBackdrop.accentSafe,
+        secondaryColor: albumBackdrop.secondary,
+        listenerNames,
+        partnerConnected: partnerIsConnected,
+        timestamp: now,
+      });
+      const filename = buildKeepsakeFilename(track.title, now);
+      await saveKeepsakeBlob(blob, filename, track.title);
+      setKeepsakeStatus('saved');
+      showToast('Moment saved');
+      if (keepsakeTimerRef.current) window.clearTimeout(keepsakeTimerRef.current);
+      keepsakeTimerRef.current = window.setTimeout(() => setKeepsakeStatus('idle'), 2200);
+    } catch (err) {
+      console.warn('Keepsake export note:', err);
+      setKeepsakeStatus('idle');
+    }
+  }, [
+    keepsakeStatus,
+    drawingStrokes,
+    partnerActiveStroke,
+    track.title,
+    track.artist,
+    track.albumArtUrl,
+    albumBackdrop.accentSafe,
+    albumBackdrop.secondary,
+    listenerNames,
+    partnerIsConnected,
+    showToast,
+  ]);
+
   const handlePressPresence = () => {
     if (activePage === 'together') {
       navigateToPage('player');
@@ -528,12 +770,28 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     switch (activePage) {
       case 'library':
         return (
-          <MusicBrowserModal
+          <LazyMusicBrowserModal
             isOpen={true}
             onClose={() => navigateToPage('player')}
-            currentTrackId={track.id}
+            myIdentity={myIdentity}
+            listenerNames={listenerNames}
+            currentTrackId={track.trackKey || track.id}
             isController={isController}
+            spotifyEnabled={spotifyEnabled}
+            addedTracks={addedTracks}
+            addedTrackKeySet={addedTrackKeySet}
+            likesState={likesState}
+            voiceNotes={voiceNotes}
+            voiceStorageUsedBytes={voiceStorageUsedBytes}
+            voiceStorageLimitBytes={voiceStorageLimitBytes}
+            loadingVoiceNotes={loadingVoiceNotes}
+            isLikedByMe={isLikedByMe}
             onSelectTrack={handleSelectTrackWrapped}
+            onToggleLike={onToggleLike}
+            onRemoveAddedTrack={onRemoveAddedTrack}
+            onDeleteVoiceNote={onDeleteVoiceNote}
+            onRefreshLibrary={onRefreshLibrary}
+            onRefreshVoiceNotes={onRefreshVoiceNotes}
             onOpenSpotifyConnect={onOpenSpotifyManager}
             variant="page"
           />
@@ -544,8 +802,29 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             title="Canvas"
             subtitle={partnerIsConnected ? 'Live on both phones' : 'Draws together when connected'}
             fullBleedBody={true}
+            headerActions={
+              <button
+                type="button"
+                onClick={handleSaveMoment}
+                disabled={keepsakeStatus === 'saving'}
+                aria-label="Save drawing and song as keepsake postcard"
+                className="liquid-glass-inner glass-press min-h-[40px] px-3.5 py-2 rounded-full flex items-center gap-1.5 text-[12px] font-medium text-white/90 whitespace-nowrap cursor-pointer disabled:opacity-60"
+              >
+                {keepsakeStatus === 'saved' ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 stroke-[2]" style={{ color: 'var(--accent)' }} />
+                    <span>Saved</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-3.5 h-3.5 stroke-[1.75]" style={{ color: 'var(--accent)' }} />
+                    <span>{keepsakeStatus === 'saving' ? 'Saving…' : 'Save Moment'}</span>
+                  </>
+                )}
+              </button>
+            }
           >
-            <DrawingBoard
+            <LazyDrawingBoard
               myIdentity={myIdentity}
               partnerConnected={partnerIsConnected}
               partnerName={partnerDisplayName}
@@ -562,7 +841,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         );
       case 'notes':
         return (
-          <SharedNotesDrawer
+          <LazySharedNotesDrawer
             isOpen={true}
             onClose={() => navigateToPage('player')}
             notes={sharedNotes}
@@ -577,7 +856,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         );
       case 'mood':
         return (
-          <CustomizationModal
+          <LazyCustomizationModal
             isOpen={true}
             onClose={() => navigateToPage('player')}
             currentMood={glassMood}
@@ -593,12 +872,13 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             onChangeEq={onChangeEq}
             showLyrics={showLyrics}
             onToggleLyrics={onToggleLyrics}
+            visualEffectsFull={visualEffectsFull}
             variant="page"
           />
         );
       case 'names':
         return (
-          <ListenerNamesModal
+          <LazyListenerNamesModal
             isOpen={true}
             onClose={() => navigateToPage('player')}
             myIdentity={myIdentity}
@@ -610,14 +890,14 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         );
       case 'together':
         return (
-          <TogetherStatusView
+          <LazyTogetherStatusView
             isOpen={true}
             onClose={() => navigateToPage('player')}
             variant="page"
             myIdentity={myIdentity}
-            pairingSecret={pairingSecret}
             sessionState={sessionState}
             partners={partners}
+            slotOfflineSince={slotOfflineSince}
             lastActive={lastActive}
             batteries={batteries}
             partnerBattery={partnerBattery}
@@ -626,9 +906,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             rtt={rtt}
             offset={offset}
             delayTrimMs={delayTrimMs}
+            playbackDiagnostics={playbackDiagnostics}
             onDelayTrimChange={onDelayTrimChange}
             onUpdateMyBattery={onUpdateMyBattery}
             onSelectChoice={onSelectChoice}
+            onTakeoverHost={onTakeoverHost}
             onOpenNames={() => navigateToPage('names')}
           />
         );
@@ -636,6 +918,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         return null;
     }
   };
+
+  const showOfflinePill = !isBrowserOnline || connectionState === 'reconnecting' || connectionState === 'error';
 
   return (
     <div
@@ -653,6 +937,9 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
 
       {/* Once-per-session quiet <1.2s launch moment */}
       <LaunchOverlay />
+
+      {/* One-time gesture hints overlay */}
+      {activePage === 'player' && !isSettingsOpen && <GestureHintsOverlay />}
 
       {/* Subtle floating hearts */}
       <FloatingHearts incomingHeart={incomingHeart || localHeartReaction} />
@@ -684,7 +971,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         </div>
       )}
 
-      {/* Persistent App Shell: Top Presence Bar -> Dedicated Active Page -> Optional Mini-Player -> Floating Liquid Dock */}
+      {/* Persistent App Shell */}
       <div className="relative z-10 h-full w-full max-w-[920px] mx-auto px-4 sm:px-6 lg:px-8 pt-safe pb-safe flex flex-col">
         {/* 1. Persistent Liquid Glass Presence Header */}
         <div className="w-full max-w-[820px] mx-auto shrink-0 pt-1 pb-2 enter-quiet">
@@ -702,9 +989,34 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           />
         </div>
 
-        {/* Quiet Server Notice or Mobile Audio Unlock */}
-        {(notice || !isAudioUnlocked) && (
+        {/* Honest Status Banners: Offline/Reconnecting, Interruption Resume, Notice, Audio Unlock */}
+        {(showOfflinePill || wasInterrupted || notice || !isAudioUnlocked) && (
           <div className="w-full max-w-[440px] mx-auto space-y-2 pb-2 shrink-0">
+            {showOfflinePill && (
+              <div
+                role="status"
+                className="w-full px-4 py-2 rounded-full liquid-glass text-[12px] text-amber-200/90 flex items-center justify-center gap-2"
+              >
+                <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {!isBrowserOnline
+                    ? 'You are offline — waiting for connection…'
+                    : 'Reconnecting to your room…'}
+                </span>
+              </div>
+            )}
+
+            {wasInterrupted && (
+              <button
+                type="button"
+                onClick={onResumeInterrupted}
+                className="glass-press w-full py-2.5 px-4 rounded-full liquid-glass liquid-glass-refract text-[12px] font-medium text-white/94 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" style={{ color: 'var(--accent)' }} />
+                <span>Audio paused by phone — Tap to resume in sync</span>
+              </button>
+            )}
+
             {notice && (
               <button
                 type="button"
@@ -720,7 +1032,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               </button>
             )}
 
-            {!isAudioUnlocked && (
+            {!isAudioUnlocked && !wasInterrupted && (
               <button
                 type="button"
                 onClick={onUnlockAudio}
@@ -733,14 +1045,14 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
           </div>
         )}
 
-        {/* 2. Dedicated Page Viewport (Now Playing OR Separate Feature Page) */}
+        {/* 2. Dedicated Page Viewport */}
         {activePage === 'player' ? (
           <main
             key="page-player"
             onClick={isFocusMode ? () => setIsFocusMode(false) : undefined}
             className="page-transition-in flex-1 min-h-0 w-full max-w-[412px] mx-auto flex flex-col justify-center items-center py-2"
           >
-            {/* Album Art */}
+            {/* Album Art with Tactile Swipe & Double-Tap Heart Gestures */}
             <div className="w-full">
               <AlbumArtworkStage
                 trackId={track.id}
@@ -751,72 +1063,106 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 visualizer={visualizer}
                 isFocusMode={isFocusMode}
                 onToggleFocusMode={() => setIsFocusMode((prev) => !prev)}
+                onSwipeNext={handleSwipeNextTrack}
+                onSwipePrev={handleSwipePrevTrack}
+                nextTrackTitle={nextTrack.title}
+                prevTrackTitle={prevTrack.title}
+                onDoubleTapHeart={handleHeartReaction}
                 dedicatedNote={dedicatedNote}
                 dedicatedAuthorName={dedicatedAuthorName}
               />
             </div>
 
-            {/* Editorial Title, Artist & Heart */}
+            {/* Editorial Title, Artist, Save-to-Likes Toggle & Existing Heart Reaction/Heartbeat Button */}
             <div
               key={track.id}
-              className="w-full mt-7 sm:mt-8 flex items-center justify-between gap-4 title-choreo-in"
+              className="w-full mt-6 sm:mt-7 flex items-center justify-between gap-2.5 title-choreo-in"
             >
               <div className="min-w-0 flex-1 text-left">
                 <OverflowMarqueeText
                   as="h1"
                   text={track.title}
-                  className="type-display text-[28px] sm:text-[32px]"
+                  className="type-display text-[26px] sm:text-[31px]"
                 />
-                <div className="mt-1.5">
+                <div className="mt-1 flex items-center gap-2">
                   <OverflowMarqueeText
                     as="p"
                     text={track.artist}
                     className="text-[13px] font-medium tracking-[0.01em]"
                     style={{ color: 'var(--text-secondary)' }}
                   />
+                  {currentLikedByMe && currentLikedByPartner && (
+                    <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-white/[0.08] text-white/75 shrink-0">
+                      Both
+                    </span>
+                  )}
                 </div>
               </div>
 
-              <button
-                type="button"
-                onPointerDown={handlePointerDownHeart}
-                onPointerUp={handlePointerUpOrCancelHeart}
-                onPointerCancel={handlePointerUpOrCancelHeart}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  return false;
-                }}
-                style={{
-                  WebkitTouchCallout: 'none',
-                  WebkitUserSelect: 'none',
-                  userSelect: 'none',
-                  touchAction: 'none',
-                }}
-                aria-label="Tap to love song, hold to share live heartbeat"
-                className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-full liquid-glass liquid-glass-refract flex items-center justify-center shrink-0 glass-press cursor-pointer transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              <div
+                className={`flex items-center gap-2 shrink-0 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                   isFocusMode ? 'opacity-10 pointer-events-none' : 'opacity-100'
-                } ${isHeartBeating ? 'animate-heartbeat-double' : ''}`}
+                }`}
               >
-                <Heart
-                  className="w-[19px] h-[19px] stroke-[1.75] transition-colors duration-200"
-                  style={{
-                    color:
-                      isHoldingHeartbeat || isHeartBeating || isFavorite
-                        ? 'var(--accent)'
-                        : 'var(--text-secondary)',
-                    fill:
-                      isHoldingHeartbeat || isHeartBeating || isFavorite
-                        ? 'var(--accent)'
-                        : 'transparent',
+                {/* Save / Like toggle (distinct from Heart reaction/heartbeat) */}
+                <button
+                  type="button"
+                  onClick={handleToggleCurrentLike}
+                  aria-pressed={currentLikedByMe}
+                  aria-label={currentLikedByMe ? 'Remove from your liked songs' : 'Save to your liked songs'}
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full liquid-glass flex items-center justify-center glass-press cursor-pointer"
+                >
+                  <Bookmark
+                    className="w-[18px] h-[18px] stroke-[1.75] transition-colors duration-200"
+                    style={{
+                      color: currentLikedByMe ? 'var(--accent)' : 'var(--text-secondary)',
+                      fill: currentLikedByMe ? 'var(--accent)' : 'transparent',
+                    }}
+                  />
+                </button>
+
+                {/* Existing Heart reaction tap + hold-for-live-heartbeat button (preserved) */}
+                <button
+                  type="button"
+                  onPointerDown={handlePointerDownHeart}
+                  onPointerUp={handlePointerUpOrCancelHeart}
+                  onPointerCancel={handlePointerUpOrCancelHeart}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return false;
                   }}
-                />
-              </button>
+                  style={{
+                    WebkitTouchCallout: 'none',
+                    WebkitUserSelect: 'none',
+                    userSelect: 'none',
+                    touchAction: 'none',
+                  }}
+                  aria-label="Tap to love song, hold to share live heartbeat"
+                  className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-full liquid-glass liquid-glass-refract flex items-center justify-center shrink-0 glass-press cursor-pointer ${
+                    isHeartBeating ? 'animate-heartbeat-double' : ''
+                  }`}
+                >
+                  <Heart
+                    className="w-[19px] h-[19px] stroke-[1.75] transition-colors duration-200"
+                    style={{
+                      color:
+                        isHoldingHeartbeat || isHeartBeating || isFavorite
+                          ? 'var(--accent)'
+                          : 'var(--text-secondary)',
+                      fill:
+                        isHoldingHeartbeat || isHeartBeating || isFavorite
+                          ? 'var(--accent)'
+                          : 'transparent',
+                    }}
+                  />
+                </button>
+              </div>
             </div>
 
             {/* Hairline Progress Bar */}
             <div
-              className={`w-full mt-5 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              className={`w-full mt-4 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                 isFocusMode
                   ? 'opacity-10 scale-[0.98] pointer-events-none'
                   : 'opacity-100 scale-100'
@@ -829,29 +1175,38 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
               />
             </div>
 
-            {/* Primary Apple Liquid Glass Playback Lenses + Tap-to-Expand Volume */}
+            {/* Primary Apple Liquid Glass Playback Lenses + Compact Queue Controls + Volume */}
             <div
-              className={`w-full mt-5 flex flex-col items-center gap-3 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              className={`w-full mt-4 flex flex-col items-center gap-3 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                 isFocusMode
                   ? 'opacity-10 scale-[0.98] pointer-events-none'
                   : 'opacity-100 scale-100'
               }`}
             >
-              <div className="flex items-center justify-center gap-8">
+              <div className="flex items-center justify-center gap-5 sm:gap-7">
+                <button
+                  type="button"
+                  onClick={handleSwipePrevTrack}
+                  aria-label="Previous track"
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full hover:bg-white/[0.08] glass-press flex items-center justify-center text-white/70 hover:text-white/95 cursor-pointer"
+                >
+                  <SkipBack className="w-[18px] h-[18px] stroke-[1.75]" />
+                </button>
+
                 <button
                   type="button"
                   onClick={() => handleSeekRelative(-10)}
                   aria-label="Seek back 10 seconds"
-                  className="w-12 h-12 min-w-[44px] min-h-[44px] rounded-full liquid-glass liquid-glass-refract glass-press flex items-center justify-center text-white/80 hover:text-white/95 cursor-pointer"
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full liquid-glass liquid-glass-refract glass-press flex items-center justify-center text-white/80 hover:text-white/95 cursor-pointer"
                 >
-                  <RotateCcw className="w-[20px] h-[20px] stroke-[1.75]" />
+                  <RotateCcw className="w-[19px] h-[19px] stroke-[1.75]" />
                 </button>
 
                 <button
                   type="button"
                   onClick={handlePlayPause}
                   aria-label={isPlaying ? 'Pause' : 'Play'}
-                  className="w-[70px] h-[70px] min-w-[70px] min-h-[70px] rounded-full liquid-play-lens liquid-glass-refract glass-press flex items-center justify-center text-white/94 cursor-pointer"
+                  className="w-[68px] h-[68px] min-w-[68px] min-h-[68px] rounded-full liquid-play-lens liquid-glass-refract glass-press flex items-center justify-center text-white/94 cursor-pointer"
                 >
                   {playRipple && (
                     <span
@@ -879,17 +1234,65 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                   type="button"
                   onClick={() => handleSeekRelative(10)}
                   aria-label="Seek forward 10 seconds"
-                  className="w-12 h-12 min-w-[44px] min-h-[44px] rounded-full liquid-glass liquid-glass-refract glass-press flex items-center justify-center text-white/80 hover:text-white/95 cursor-pointer"
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full liquid-glass liquid-glass-refract glass-press flex items-center justify-center text-white/80 hover:text-white/95 cursor-pointer"
                 >
-                  <RotateCw className="w-[20px] h-[20px] stroke-[1.75]" />
+                  <RotateCw className="w-[19px] h-[19px] stroke-[1.75]" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSwipeNextTrack}
+                  aria-label="Next track"
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full hover:bg-white/[0.08] glass-press flex items-center justify-center text-white/70 hover:text-white/95 cursor-pointer"
+                >
+                  <SkipForward className="w-[18px] h-[18px] stroke-[1.75]" />
                 </button>
               </div>
 
-              <VolumePillControl
-                volume={volume}
-                onChange={onVolumeChange}
-                dimmed={isFocusMode}
-              />
+              {/* Compact Shuffle · Volume · Repeat · Up Next Row */}
+              <div className="flex items-center justify-center gap-3 w-full">
+                <button
+                  type="button"
+                  onClick={() => onChangePlaybackMode({ shuffle: !playbackMode.shuffle })}
+                  aria-pressed={playbackMode.shuffle}
+                  aria-label={`Shuffle ${playbackMode.shuffle ? 'on' : 'off'}`}
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full hover:bg-white/[0.07] flex items-center justify-center cursor-pointer"
+                  style={{ color: playbackMode.shuffle ? 'var(--accent)' : 'var(--text-tertiary)' }}
+                >
+                  <Shuffle className="w-4 h-4 stroke-[1.75]" />
+                </button>
+
+                <VolumePillControl
+                  volume={volume}
+                  onChange={onVolumeChange}
+                  dimmed={isFocusMode}
+                />
+
+                <button
+                  type="button"
+                  onClick={cycleRepeatMode}
+                  aria-label={`Repeat: ${playbackMode.repeat}`}
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full hover:bg-white/[0.07] flex items-center justify-center cursor-pointer"
+                  style={{
+                    color: playbackMode.repeat !== 'off' ? 'var(--accent)' : 'var(--text-tertiary)',
+                  }}
+                >
+                  {playbackMode.repeat === 'one' ? (
+                    <Repeat1 className="w-4 h-4 stroke-[1.75]" />
+                  ) : (
+                    <Repeat className="w-4 h-4 stroke-[1.75]" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowQueueSheet(true)}
+                  aria-label="Open up next queue"
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full hover:bg-white/[0.07] text-white/62 hover:text-white/92 flex items-center justify-center cursor-pointer"
+                >
+                  <ListMusic className="w-4 h-4 stroke-[1.75]" />
+                </button>
+              </div>
             </div>
           </main>
         ) : (
@@ -897,7 +1300,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
             key={`page-${activePage}`}
             className="flex-1 min-h-0 w-full flex flex-col py-1"
           >
-            {renderFeaturePage()}
+            <Suspense fallback={<PageSkeleton />}>{renderFeaturePage()}</Suspense>
           </main>
         )}
 
@@ -918,12 +1321,23 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
         {/* 4. Persistent Apple Liquid Glass Floating Navigation Dock */}
         <FloatingLiquidDock
           activePage={activeDockPage}
-          hidden={isSettingsOpen}
+          hidden={isSettingsOpen || showQueueSheet}
           unreadNotesCount={unreadNotesCount}
           dimmed={activePage === 'player' && isFocusMode}
           onSelectPage={(page) => navigateToPage(page)}
         />
       </div>
+
+      {/* Up Next Queue Sheet */}
+      <UpNextQueueSheet
+        isOpen={showQueueSheet}
+        onClose={() => setShowQueueSheet(false)}
+        currentTrack={track}
+        playlist={fullPlaylist}
+        playbackMode={playbackMode}
+        onChangePlaybackMode={onChangePlaybackMode}
+        onSelectTrack={handleSelectTrackWrapped}
+      />
     </div>
   );
 };
