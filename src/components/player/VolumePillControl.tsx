@@ -4,7 +4,9 @@
  */
 
 import React, { useState, useRef, useEffect } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Volume1, Volume2, VolumeX } from 'lucide-react';
+import { RollingNumber } from '../ui/MotionPrimitives.js';
 
 interface VolumePillControlProps {
   volume: number;
@@ -12,10 +14,6 @@ interface VolumePillControlProps {
   dimmed?: boolean;
 }
 
-/**
- * Compact volume control that stays hidden as a single minimal icon until tapped,
- * expanding smoothly into a slim liquid glass capsule slider.
- */
 export const VolumePillControl: React.FC<VolumePillControlProps> = ({
   volume,
   onChange,
@@ -54,59 +52,68 @@ export const VolumePillControl: React.FC<VolumePillControlProps> = ({
   return (
     <div
       ref={wrapperRef}
-      className={`relative flex items-center justify-center transition-opacity duration-300 ${
-        dimmed ? 'opacity-10 pointer-events-none' : 'opacity-100'
+      className={`relative flex items-center justify-center transition-opacity duration-200 ${
+        dimmed ? 'pointer-events-none opacity-10' : 'opacity-100'
       }`}
     >
-      <div
-        className={`flex items-center rounded-full transition-all duration-300 ease-[cubic-bezier(0.22,1.18,0.36,1)] ${
-          isOpen
-            ? 'liquid-glass px-2 py-0.5 gap-2.5'
-            : 'bg-transparent'
+      <motion.div
+        layout
+        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+        className={`flex items-center rounded-full ${
+          isOpen ? 'surface-flat gap-2 px-1.5 py-0.5' : 'bg-transparent'
         }`}
       >
-        <button
+        <motion.button
           type="button"
+          whileTap={{ scale: 0.9 }}
           onClick={() => setIsOpen((prev) => !prev)}
           aria-expanded={isOpen}
           aria-label={isOpen ? 'Close volume control' : 'Adjust volume'}
-          className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-white/62 hover:text-white/92 transition-colors glass-press cursor-pointer"
+          className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white/62 hover:text-white"
         >
-          <VolumeIcon className="w-[18px] h-[18px] stroke-[1.75]" />
-        </button>
+          <VolumeIcon className="h-5 w-5" strokeWidth={1.6} />
+        </motion.button>
 
-        {isOpen && (
-          <div className="flex items-center gap-2.5 pr-2 animate-in fade-in duration-200">
-            <div className="relative w-28 sm:w-32 h-7 flex items-center">
-              <div className="w-full h-[3px] rounded-full bg-white/15 overflow-hidden pointer-events-none">
-                <div
-                  className="h-full rounded-full"
-                  style={{
-                    width: `${percent}%`,
-                    backgroundColor: 'var(--accent)',
+        <AnimatePresence initial={false}>
+          {isOpen && (
+            <motion.div
+              initial={{ opacity: 0, width: 0 }}
+              animate={{ opacity: 1, width: 'auto' }}
+              exit={{ opacity: 0, width: 0 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 34 }}
+              className="flex items-center gap-2 overflow-hidden pr-2.5"
+            >
+              <div className="relative flex h-9 w-24 items-center sm:w-32">
+                <div className="pointer-events-none h-[3px] w-full overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${percent}%`,
+                      backgroundColor: 'var(--accent)',
+                    }}
+                  />
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.02"
+                  value={volume}
+                  onChange={(e) => {
+                    onChange(parseFloat(e.target.value));
+                    resetAutoClose();
                   }}
+                  aria-label="Volume level"
+                  className="clean-range absolute inset-0 w-full cursor-pointer"
                 />
               </div>
-              <input
-                type="range"
-                min="0"
-                max="1"
-                step="0.02"
-                value={volume}
-                onChange={(e) => {
-                  onChange(parseFloat(e.target.value));
-                  resetAutoClose();
-                }}
-                aria-label="Volume level"
-                className="absolute inset-0 w-full opacity-100 cursor-pointer liquid-range"
-              />
-            </div>
-            <span className="text-[11px] font-medium tabular-nums text-white/55 w-7 text-right">
-              {percent}
-            </span>
-          </div>
-        )}
-      </div>
+              <span className="w-8 text-right text-[13px] text-white/62">
+                <RollingNumber value={percent} />
+              </span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </motion.div>
     </div>
   );
 };

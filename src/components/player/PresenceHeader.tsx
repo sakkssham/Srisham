@@ -4,6 +4,7 @@
  */
 
 import React from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ChevronLeft, SlidersHorizontal } from 'lucide-react';
 
 interface PresenceHeaderProps {
@@ -20,11 +21,9 @@ interface PresenceHeaderProps {
 }
 
 /**
- * Quiet, living top presence bar:
- * - Tiny floating glass capsule with two softly glowing dots that breathe in sync when both online
- * - Dimmed partner dot with "Him · 2h ago" when away
- * - Subtle expanding ring around partner's dot when they heart a song
- * - Warm personal slide-in toast ("He pressed play") auto-dismissing after 2.5s
+ * Calm, minimal top presence header:
+ * - Origin-aware toast emerging smoothly downward from the center presence pill
+ * - Subtle spring pulse when receiving a live heart reaction
  */
 export const PresenceHeader: React.FC<PresenceHeaderProps> = ({
   partnerIsConnected,
@@ -39,77 +38,65 @@ export const PresenceHeader: React.FC<PresenceHeaderProps> = ({
   onOpenSettings,
 }) => {
   return (
-    <header className="relative w-full grid grid-cols-[44px_1fr_44px] items-center z-20 pt-1">
-      {/* Left slot: Contextual back button only on mobile sub-views */}
+    <header className="relative z-20 grid w-full grid-cols-[44px_1fr_44px] items-center pt-1">
       {showBackButton ? (
-        <button
+        <motion.button
           type="button"
+          whileTap={{ scale: 0.9 }}
           onClick={onBack}
-          aria-label="Back to player"
-          className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full liquid-glass liquid-glass-refract glass-press text-white/80 hover:text-white/95 flex items-center justify-center justify-self-start cursor-pointer"
+          aria-label="Back to Listen"
+          className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center justify-self-start rounded-full text-white/75 hover:bg-white/6 hover:text-white"
         >
-          <ChevronLeft className="w-[18px] h-[18px] stroke-[1.75]" />
-        </button>
+          <ChevronLeft className="h-6 w-6" strokeWidth={1.6} />
+        </motion.button>
       ) : (
-        <div className="w-11 h-11" aria-hidden="true" />
+        <div className="h-11 w-11" aria-hidden="true" />
       )}
 
-      {/* Center: Living Couple Presence Capsule */}
-      <div className="flex justify-center">
-        <button
+      <div className="flex justify-center min-w-0 px-2">
+        <motion.button
           type="button"
+          layout
+          whileTap={{ scale: 0.96 }}
+          transition={{ type: 'spring', stiffness: 400, damping: 32 }}
           onClick={onPressPresence}
           aria-label="View shared listening status"
-          className="liquid-glass liquid-glass-refract glass-press min-h-[40px] px-4 py-2 rounded-full flex items-center gap-3 cursor-pointer"
+          className="surface-flat flex min-h-[44px] max-w-full cursor-pointer items-center gap-2.5 rounded-full px-4 py-2 hover:border-white/14"
         >
-          {/* Two Softly Glowing Presence Dots */}
-          <span className="relative flex items-center gap-1.5 shrink-0" aria-hidden="true">
-            {/* My dot */}
-            <span
-              className={`w-2 h-2 rounded-full ${partnerIsConnected ? 'presence-dot-breathe' : ''}`}
-              style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.88)',
-                boxShadow: '0 0 8px rgba(255, 255, 255, 0.35)',
+          <span className="relative flex shrink-0 items-center gap-1.5" aria-hidden="true">
+            <span className="h-2 w-2 rounded-full bg-white/85" />
+            <motion.span
+              initial={false}
+              animate={{
+                width: partnerIsConnected ? 10 : 0,
+                opacity: partnerIsConnected ? 1 : 0,
               }}
+              transition={{ duration: 0.25 }}
+              className="h-[1px] overflow-hidden bg-white/30"
             />
-
-            {/* Soft joining hairline when listening together */}
-            {partnerIsConnected && (
-              <span
-                className="w-3 h-[1px] rounded-full presence-dot-breathe"
-                style={{
-                  background:
-                    'linear-gradient(90deg, rgba(255,255,255,0.45), var(--accent))',
-                }}
-              />
-            )}
-
-            {/* Partner dot + gentle heart pulse ring */}
             <span className="relative flex items-center justify-center">
               {partnerHeartPulse && (
-                <span
-                  className="absolute w-3.5 h-3.5 rounded-full partner-heart-ring pointer-events-none"
-                  style={{
-                    border: '1.5px solid var(--accent)',
-                  }}
+                <motion.span
+                  initial={{ scale: 0.8, opacity: 0.9 }}
+                  animate={{ scale: 1.7, opacity: 0 }}
+                  transition={{ duration: 0.75, ease: 'easeOut' }}
+                  className="pointer-events-none absolute h-4 w-4 rounded-full border"
+                  style={{ borderColor: 'var(--accent)' }}
                 />
               )}
               <span
-                className={`w-2 h-2 rounded-full transition-opacity duration-500 ${
-                  partnerIsConnected ? 'presence-dot-breathe' : 'opacity-30'
-                }`}
+                className="h-2 w-2 rounded-full transition-colors duration-300"
                 style={{
-                  backgroundColor: partnerIsConnected ? 'var(--accent)' : 'rgba(255, 255, 255, 0.5)',
-                  boxShadow: partnerIsConnected ? '0 0 10px var(--glow)' : 'none',
-                  animationDelay: partnerIsConnected ? '0.35s' : undefined,
+                  backgroundColor: partnerIsConnected
+                    ? 'var(--accent)'
+                    : 'rgba(255, 255, 255, 0.35)',
                 }}
               />
             </span>
           </span>
 
-          {/* Quiet Status Copy */}
           <span
-            className="text-[12px] font-medium tracking-[-0.01em] whitespace-nowrap"
+            className="truncate text-[13px] font-medium"
             style={{
               color: partnerIsConnected ? 'var(--text-primary)' : 'var(--text-secondary)',
             }}
@@ -118,35 +105,40 @@ export const PresenceHeader: React.FC<PresenceHeaderProps> = ({
               ? 'Listening together'
               : `${partnerDisplayName} · ${partnerLastActiveLabel}`}
           </span>
-        </button>
+        </motion.button>
       </div>
 
-      {/* Right slot: Minimal Settings Icon */}
-      <button
+      <motion.button
         type="button"
+        whileTap={{ scale: 0.9 }}
         onClick={onOpenSettings}
         aria-label="Open settings"
-        className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-full liquid-glass liquid-glass-refract glass-press text-white/75 hover:text-white/95 flex items-center justify-center justify-self-end cursor-pointer transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center justify-self-end rounded-full text-white/70 transition-[transform,opacity] duration-200 hover:bg-white/6 hover:text-white ${
           isFocusMode ? 'opacity-10 scale-95' : 'opacity-100 scale-100'
         }`}
       >
-        <SlidersHorizontal className="w-[17px] h-[17px] stroke-[1.75]" />
-      </button>
+        <SlidersHorizontal className="h-5 w-5" strokeWidth={1.6} />
+      </motion.button>
 
-      {/* Warm Personal Partner Activity Toast ("He pressed play", auto-dismisses after 2.5s) */}
+      {/* Origin-aware partner activity toast descending from the center pill */}
       <div
         aria-live="polite"
-        className={`pointer-events-none absolute left-1/2 -translate-x-1/2 top-[calc(100%+10px)] z-30 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-          partnerToast
-            ? 'opacity-100 translate-y-0'
-            : 'opacity-0 -translate-y-2'
-        }`}
+        className="pointer-events-none absolute left-1/2 top-[calc(100%+10px)] z-30 -translate-x-1/2"
       >
-        {partnerToast && (
-          <div className="liquid-glass rounded-full px-3.5 py-1.5 text-[12px] font-medium text-white/88 whitespace-nowrap">
-            {partnerToast}
-          </div>
-        )}
+        <AnimatePresence>
+          {partnerToast && (
+            <motion.div
+              key={partnerToast}
+              initial={{ opacity: 0, y: -10, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.96 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+              className="surface-elevated origin-top whitespace-nowrap rounded-full px-4 py-1.5 text-[13px] font-medium text-white"
+            >
+              {partnerToast}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </header>
   );

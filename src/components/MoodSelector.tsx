@@ -4,9 +4,11 @@
  */
 
 import React from 'react';
+import { motion } from 'motion/react';
 import { Check } from 'lucide-react';
 import { LiquidGlassMood } from '../lib/mood-theme.js';
 import { triggerHeartbeatHaptic } from '../lib/haptic-heartbeat.js';
+import { StaggerItem, StaggerList } from './ui/MotionPrimitives.js';
 
 interface MoodSelectorProps {
   currentMood: LiquidGlassMood;
@@ -15,7 +17,7 @@ interface MoodSelectorProps {
 }
 
 const MOOD_OPTIONS: { id: LiquidGlassMood; name: string; desc: string }[] = [
-  { id: 'auto', name: 'Album Sync', desc: 'Follows the current cover tones automatically' },
+  { id: 'auto', name: 'Album sync', desc: 'Follows the current cover tones automatically' },
   { id: 'serene', name: 'Serene', desc: 'Quiet nocturnal blues' },
   { id: 'passion', name: 'Passion', desc: 'Warm velvet rose' },
   { id: 'cosmic', name: 'Cosmic', desc: 'Deep twilight violet' },
@@ -33,41 +35,49 @@ export const MoodSelector: React.FC<MoodSelectorProps> = ({
   };
 
   return (
-    <div className={`space-y-3 ${className}`}>
-      <span className="type-micro block">Atmosphere Mode</span>
-      <div className="space-y-2">
-        {MOOD_OPTIONS.map((opt) => {
+    <div className={`space-y-3.5 ${className}`}>
+      <span className="type-label block">Atmosphere mode</span>
+      <StaggerList className="divide-y divide-white/8 overflow-hidden rounded-[20px] border border-white/8 bg-[#111114]">
+        {MOOD_OPTIONS.map((opt, idx) => {
           const isSelected = currentMood === opt.id;
           return (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => handleSelect(opt.id)}
-              className={`glass-press w-full flex items-center justify-between gap-3 px-4 py-3 min-h-[56px] rounded-[20px] text-left transition-all cursor-pointer ${
-                isSelected ? 'liquid-glass-inner' : 'hover:bg-white/[0.045]'
-              }`}
-              style={{
-                background: isSelected
-                  ? 'linear-gradient(145deg, color-mix(in srgb, var(--accent-soft) 72%, rgba(255,255,255,0.12)) 0%, color-mix(in srgb, var(--accent-soft) 32%, rgba(255,255,255,0.04)) 100%)'
-                  : 'rgba(255, 255, 255, 0.025)',
-              }}
-            >
-              <div className="min-w-0">
-                <div
-                  className="text-[14px] font-medium"
-                  style={{ color: isSelected ? 'var(--text-primary)' : 'rgba(255, 255, 255, 0.80)' }}
-                >
-                  {opt.name}
+            <StaggerItem key={opt.id} index={idx}>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.99 }}
+                onClick={() => handleSelect(opt.id)}
+                className="relative flex min-h-[64px] w-full cursor-pointer items-center justify-between gap-3 px-4 py-4 text-left transition-colors hover:bg-white/[0.03]"
+              >
+                {isSelected && (
+                  <motion.span
+                    layoutId="mood-active-bg"
+                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    className="absolute inset-0"
+                    style={{ backgroundColor: 'var(--accent-soft)' }}
+                    aria-hidden="true"
+                  />
+                )}
+                <div className="relative z-10 min-w-0">
+                  <div
+                    className="text-[15px] font-medium"
+                    style={{ color: isSelected ? 'var(--text-primary)' : 'rgba(255, 255, 255, 0.85)' }}
+                  >
+                    {opt.name}
+                  </div>
+                  <div className="mt-0.5 truncate text-[13px] text-white/62">{opt.desc}</div>
                 </div>
-                <div className="text-[12px] text-white/50 truncate mt-0.5">{opt.desc}</div>
-              </div>
-              {isSelected && (
-                <Check className="w-4 h-4 stroke-[2] shrink-0" style={{ color: 'var(--accent)' }} />
-              )}
-            </button>
+                {isSelected && (
+                  <Check
+                    className="relative z-10 h-5 w-5 shrink-0"
+                    strokeWidth={1.8}
+                    style={{ color: 'var(--accent)' }}
+                  />
+                )}
+              </motion.button>
+            </StaggerItem>
           );
         })}
-      </div>
+      </StaggerList>
     </div>
   );
 };

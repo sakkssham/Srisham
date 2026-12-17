@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { TrackMetadata, UserIdentity } from '../lib/session-state.js';
 import { ROMANTIC_55_PLAYLIST } from '../lib/romantic-playlist.js';
 import {
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import { LiquidGlassSheet } from './ui/LiquidGlassSheet.js';
 import { LiquidGlassPage } from './ui/LiquidGlassPage.js';
+import { SkeletonList, StaggerItem, StaggerList } from './ui/MotionPrimitives.js';
 import { ArtworkIllustration } from './ArtworkIllustration.js';
 import { VoiceNotesTab } from './voice/VoiceNotesTab.js';
 import { auth } from '../lib/firebase.js';
@@ -353,10 +355,11 @@ export const MusicBrowserModal: React.FC<MusicBrowserModalProps> = ({
       type="button"
       onClick={() => setShowLikedSheet(true)}
       aria-label="Open liked songs"
-      className="liquid-glass-inner glass-press min-h-[40px] px-3.5 py-2 rounded-full flex items-center gap-1.5 text-[12px] font-medium text-white/90 whitespace-nowrap cursor-pointer"
+      className="surface-flat glass-press flex min-h-[44px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-full px-4 py-2 text-[13px] font-medium text-white hover:border-white/14"
     >
       <Heart
-        className="w-3.5 h-3.5 stroke-[1.75]"
+        className="h-4 w-4"
+        strokeWidth={1.6}
         style={{
           color: 'var(--accent)',
           fill: likedCount > 0 ? 'var(--accent)' : 'transparent',
@@ -369,9 +372,9 @@ export const MusicBrowserModal: React.FC<MusicBrowserModalProps> = ({
   const visiblePlaylist = filteredPlaylist.slice(0, visibleCount);
 
   const content = (
-    <div className="space-y-5">
-      {/* Apple Liquid Glass Segmented Capsule */}
-      <div className="liquid-glass-inner flex items-center gap-1 p-1 rounded-full overflow-x-auto thin-scroll">
+    <div className="space-y-7">
+      {/* Segmented Tab Control with shared-element pill morph */}
+      <div className="surface-flat no-scrollbar flex items-center gap-1 overflow-x-auto rounded-full p-1">
         {tabs.map((tab) => {
           const isSelected = activeTab === tab.id;
           return (
@@ -379,45 +382,46 @@ export const MusicBrowserModal: React.FC<MusicBrowserModalProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className="glass-press flex-1 min-w-fit px-3.5 py-2 min-h-[40px] rounded-full text-[12px] font-medium whitespace-nowrap transition-all cursor-pointer"
+              className="relative min-h-[42px] min-w-fit flex-1 cursor-pointer whitespace-nowrap rounded-full px-3.5 py-2 text-[13px] font-medium transition-colors"
               style={{
-                background: isSelected
-                  ? 'linear-gradient(145deg, rgba(255,255,255,0.22) 0%, color-mix(in srgb, var(--accent-soft) 65%, rgba(255,255,255,0.08)) 100%)'
-                  : 'transparent',
-                boxShadow: isSelected
-                  ? '0 4px 12px -4px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.45)'
-                  : 'none',
                 color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)',
               }}
             >
-              {tab.label}
+              {isSelected && (
+                <motion.span
+                  layoutId="library-tab-pill"
+                  transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                  className="absolute inset-0 rounded-full bg-white/12"
+                />
+              )}
+              <span className="relative z-10">{tab.label}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Tab 1: Built-in 83-track Playlist (exact existing look) + Room-added tracks */}
+      {/* Tab 1: Built-in 83-track Playlist + Room-added tracks */}
       {activeTab === 'playlist' && (
-        <div className="space-y-4">
+        <div className="space-y-5">
           <div className="relative">
-            <Search className="w-4 h-4 stroke-[1.75] text-white/42 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-white/38" strokeWidth={1.6} />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search songs or artists"
               aria-label="Search playlist tracks"
-              className="liquid-glass-inner w-full pl-11 pr-4 py-3 min-h-[44px] rounded-full text-[13px] text-white/94 placeholder:text-white/40 transition-colors"
+              className="min-h-[46px] w-full rounded-full border border-white/10 bg-[#111114] py-3 pl-11 pr-4 text-base text-white placeholder:text-white/38 focus:border-white/25"
             />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          <StaggerList className="snap-y snap-proximity divide-y divide-white/8">
             {filteredPlaylist.length === 0 ? (
-              <div className="md:col-span-2 py-14 flex flex-col items-center justify-center text-center gap-3">
-                <div className="liquid-glass-inner w-11 h-11 rounded-full flex items-center justify-center text-white/48">
-                  <Music className="w-5 h-5 stroke-[1.5]" aria-hidden="true" />
+              <div className="flex flex-col items-center justify-center gap-3 py-14 text-center">
+                <div className="surface-flat flex h-12 w-12 items-center justify-center rounded-full text-white/50">
+                  <Music className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
                 </div>
-                <p className="text-[13px] font-medium text-white/62">
+                <p className="text-[15px] text-white/62">
                   No songs match “{searchQuery}”.
                 </p>
               </div>
@@ -430,75 +434,70 @@ export const MusicBrowserModal: React.FC<MusicBrowserModalProps> = ({
                 const isAdded = Boolean(track.isAdded);
 
                 return (
-                  <div
+                  <StaggerItem
                     key={track.trackKey || track.id}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 min-h-[60px] rounded-[20px] transition-all ${
-                      isCurrent ? 'liquid-glass-inner' : 'hover:bg-white/[0.045]'
+                    index={idx}
+                    className={`snap-start flex min-h-[68px] w-full items-center justify-between gap-2 py-3 transition-colors ${
+                      isCurrent ? 'rounded-[12px] bg-white/[0.04] px-3' : ''
                     }`}
-                    style={{
-                      background: isCurrent
-                        ? 'linear-gradient(145deg, color-mix(in srgb, var(--accent-soft) 72%, rgba(255,255,255,0.12)) 0%, color-mix(in srgb, var(--accent-soft) 32%, rgba(255,255,255,0.04)) 100%)'
-                        : undefined,
-                    }}
                   >
                     <button
                       type="button"
                       onClick={() => handleChooseTrack(track)}
-                      className="glass-press flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                      className="glass-press flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
                     >
-                      <span className="text-[11px] tabular-nums text-white/38 w-5 text-right shrink-0">
+                      <span className="w-6 shrink-0 text-right text-[13px] tabular-nums text-white/38">
                         {idx + 1}
                       </span>
-                      <div className="relative w-11 h-11 rounded-[12px] overflow-hidden shrink-0 ring-1 ring-white/15">
+                      <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-[12px] border border-white/10">
                         <ArtworkIllustration
                           albumArtUrl={track.albumArtUrl}
                           title={track.title}
                           artist={track.artist}
-                          className="w-full h-full"
+                          className="h-full w-full"
                         />
                         {isCurrent && (
-                          <div className="absolute inset-0 bg-black/52 flex items-center justify-center">
+                          <div className="absolute inset-0 flex items-center justify-center bg-black/55">
                             <Volume2
-                              className="w-4 h-4 stroke-[1.75]"
+                              className="h-4 w-4"
+                              strokeWidth={1.6}
                               style={{ color: 'var(--accent)' }}
                             />
                           </div>
                         )}
                       </div>
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex min-w-0 items-center gap-2">
                           <span
-                            className="text-[14px] font-medium truncate leading-snug"
+                            className="truncate text-[15px] font-medium leading-snug"
                             style={{ color: isCurrent ? 'var(--accent)' : 'var(--text-primary)' }}
                           >
                             {track.title}
                           </span>
                           {isAdded && (
-                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-white/[0.09] text-white/64 shrink-0">
+                            <span className="shrink-0 rounded-full border border-white/10 bg-white/6 px-2 py-0.5 text-[13px] text-white/62">
                               Added
                             </span>
                           )}
                         </div>
-                        <div
-                          className="text-[12px] truncate mt-0.5"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
+                        <div className="mt-0.5 truncate text-[13px] text-white/62">
                           {track.artist}
                         </div>
                       </div>
                     </button>
 
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
                         onClick={() => onToggleLike(track)}
                         aria-label={liked ? `Unlike ${track.title}` : `Like ${track.title}`}
-                        className="w-9 h-9 min-w-[36px] min-h-[36px] rounded-full hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full hover:bg-white/6"
                       >
                         <Heart
-                          className="w-3.5 h-3.5 stroke-[1.75]"
+                          className="h-4 w-4"
+                          strokeWidth={1.6}
                           style={{
-                            color: liked ? 'var(--accent)' : 'var(--text-tertiary)',
+                            color: liked ? 'var(--accent)' : 'var(--text-muted)',
                             fill: liked ? 'var(--accent)' : 'transparent',
                           }}
                         />
@@ -509,21 +508,21 @@ export const MusicBrowserModal: React.FC<MusicBrowserModalProps> = ({
                           type="button"
                           onClick={() => onRemoveAddedTrack(track.trackKey!)}
                           aria-label={`Remove ${track.title} from room playlist`}
-                          className="w-9 h-9 min-w-[36px] min-h-[36px] rounded-full hover:bg-white/[0.08] text-white/46 hover:text-rose-300 flex items-center justify-center cursor-pointer"
+                          className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white/46 hover:bg-white/6 hover:text-rose-300"
                         >
-                          <X className="w-3.5 h-3.5 stroke-[1.75]" />
+                          <X className="h-4 w-4" strokeWidth={1.6} />
                         </button>
                       ) : (
-                        <span className="text-[11px] tabular-nums text-white/48 pr-1">
+                        <span className="pr-1 text-[13px] tabular-nums text-white/38">
                           {isCurrent ? 'Playing' : formatDuration(track.durationMs)}
                         </span>
                       )}
                     </div>
-                  </div>
+                  </StaggerItem>
                 );
               })
             )}
-          </div>
+          </StaggerList>
 
           {visibleCount < filteredPlaylist.length && (
             <div ref={sentinelRef} className="py-3 text-center">
@@ -532,7 +531,7 @@ export const MusicBrowserModal: React.FC<MusicBrowserModalProps> = ({
                 onClick={() =>
                   setVisibleCount((prev) => Math.min(filteredPlaylist.length, prev + 40))
                 }
-                className="text-[12px] text-white/55 hover:text-white/85 cursor-pointer"
+                className="cursor-pointer text-[13px] text-white/62 hover:text-white"
               >
                 Show more ({filteredPlaylist.length - visibleCount} remaining)
               </button>
@@ -562,34 +561,29 @@ export const MusicBrowserModal: React.FC<MusicBrowserModalProps> = ({
 
       {/* Tab 3: Search Online + Collapsible "Paste a link" */}
       {activeTab === 'search' && (
-        <div className="space-y-5">
+        <div className="space-y-6">
           <form
             onSubmit={(e) => {
               e.preventDefault();
               void runRemoteSearch(remoteQuery);
             }}
-            className="flex items-center gap-2"
+            className="flex items-center gap-2.5"
           >
             <div className="relative flex-1">
-              <Search className="w-4 h-4 stroke-[1.75] text-white/42 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-white/38" strokeWidth={1.6} />
               <input
                 type="text"
                 value={remoteQuery}
                 onChange={(e) => setRemoteQuery(e.target.value)}
                 placeholder="Search any song or artist…"
                 aria-label="Search online music"
-                className="liquid-glass-inner w-full pl-11 pr-4 py-3 min-h-[44px] rounded-full text-[13px] text-white/94 placeholder:text-white/40"
+                className="min-h-[46px] w-full rounded-full border border-white/10 bg-[#111114] py-3 pl-11 pr-4 text-base text-white placeholder:text-white/38 focus:border-white/25"
               />
             </div>
             <button
               type="submit"
               disabled={remoteLoading || !remoteQuery.trim()}
-              className="glass-press px-5 py-3 min-h-[44px] rounded-full text-[12px] font-medium cursor-pointer disabled:opacity-50"
-              style={{
-                background:
-                  'linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #ffffff) 0%, var(--accent) 100%)',
-                color: 'var(--accent-ink)',
-              }}
+              className="glass-press min-h-[46px] cursor-pointer rounded-full bg-white px-5 py-3 text-[13px] font-medium text-[#09090B] hover:bg-white/92 disabled:opacity-45"
             >
               {remoteLoading ? 'Searching…' : 'Search'}
             </button>
@@ -598,177 +592,175 @@ export const MusicBrowserModal: React.FC<MusicBrowserModalProps> = ({
           {remoteError && (
             <div
               role="alert"
-              className="liquid-glass-inner px-4 py-3 rounded-[18px] text-[12px] text-amber-200/90"
+              className="surface-flat rounded-[12px] px-4 py-3 text-[13px] text-amber-200"
             >
               {remoteError}
             </div>
           )}
 
           {remoteLoading ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2" aria-hidden="true">
-              {[0, 1, 2, 3].map((i) => (
-                <div key={i} className="flex items-center gap-3 p-2.5">
-                  <div className="w-11 h-11 rounded-[12px] skeleton-bar shrink-0" />
-                  <div className="flex-1 space-y-2">
-                    <div className="h-3.5 w-2/3 skeleton-bar" />
-                    <div className="h-3 w-1/3 skeleton-bar" />
-                  </div>
-                </div>
-              ))}
+            <div className="space-y-3" aria-busy="true">
+              <p className="text-[13px] text-white/50">Searching catalog for matching tracks…</p>
+              <SkeletonList rows={4} />
             </div>
           ) : remoteResults.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {remoteResults.map((item) => {
+            <StaggerList className="snap-y snap-proximity divide-y divide-white/8">
+              {remoteResults.map((item, idx) => {
                 const isAdded = addedTrackKeySet.has(item.trackKey);
                 const isAdding = addingTrackKey === item.trackKey;
                 return (
-                  <div
+                  <StaggerItem
                     key={item.trackKey}
-                    className="flex items-center justify-between gap-2 px-3 py-2.5 min-h-[60px] rounded-[20px] hover:bg-white/[0.045]"
+                    index={idx}
+                    className="snap-start flex min-h-[68px] items-center justify-between gap-2 py-3"
                   >
                     <button
                       type="button"
                       onClick={() => handlePlayRemoteTrack(item)}
-                      className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
                     >
-                      <div className="w-11 h-11 rounded-[12px] overflow-hidden shrink-0 ring-1 ring-white/15">
+                      <div className="h-11 w-11 shrink-0 overflow-hidden rounded-[12px] border border-white/10">
                         <ArtworkIllustration
                           albumArtUrl={item.albumArtUrl}
                           title={item.title}
                           artist={item.artist}
-                          className="w-full h-full"
+                          className="h-full w-full"
                         />
                       </div>
                       <div className="min-w-0">
-                        <div className="text-[14px] font-medium text-white/94 truncate">
+                        <div className="truncate text-[15px] font-medium text-white">
                           {item.title}
                         </div>
-                        <div className="text-[12px] text-white/56 truncate mt-0.5">
+                        <div className="mt-0.5 truncate text-[13px] text-white/62">
                           {item.artist} · {formatDuration(item.durationMs)}
                         </div>
                       </div>
                     </button>
 
-                    <button
+                    <motion.button
                       type="button"
+                      whileTap={{ scale: 0.88 }}
                       disabled={isAdded || isAdding}
                       onClick={() => handleAddRemoteTrack(item)}
                       aria-label={isAdded ? `${item.title} added to playlist` : `Add ${item.title} to playlist`}
-                      className="liquid-glass-inner glass-press w-10 h-10 min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-75"
+                      className="surface-subtle flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-full disabled:opacity-75"
                       style={{ color: isAdded ? 'var(--accent)' : 'var(--text-primary)' }}
                     >
                       {isAdded ? (
-                        <Check className="w-4 h-4 stroke-[2]" />
+                        <Check className="h-4 w-4" strokeWidth={1.8} />
                       ) : (
-                        <Plus className="w-4 h-4 stroke-[1.75]" />
+                        <Plus className="h-4 w-4" strokeWidth={1.6} />
                       )}
-                    </button>
-                  </div>
+                    </motion.button>
+                  </StaggerItem>
                 );
               })}
-            </div>
+            </StaggerList>
           ) : hasSearchedRemote && !remoteError ? (
-            <div className="py-10 text-center text-[13px] text-white/58">
+            <div className="py-10 text-center text-[15px] text-white/62">
               No songs found for “{remoteQuery}”.
             </div>
           ) : (
-            <div className="py-6 text-center text-[13px] text-white/52">
+            <div className="py-6 text-center text-[13px] text-white/50">
               Search songs to play immediately or add to your shared room playlist.
             </div>
           )}
 
           {/* Collapsible "Paste a link" HTTPS direct stream */}
-          <div className="liquid-glass-inner rounded-[22px] overflow-hidden">
+          <div className="surface-flat overflow-hidden rounded-[20px]">
             <button
               type="button"
               onClick={() => setShowPasteLink((prev) => !prev)}
-              className="w-full px-4 py-3.5 min-h-[48px] flex items-center justify-between text-[13px] font-medium text-white/86 cursor-pointer"
+              className="flex min-h-[52px] w-full cursor-pointer items-center justify-between px-4 py-3.5 text-[15px] font-medium text-white"
             >
-              <span className="flex items-center gap-2">
-                <LinkIcon className="w-4 h-4 text-white/55" />
+              <span className="flex items-center gap-2.5">
+                <LinkIcon className="h-4 w-4 text-white/55" strokeWidth={1.6} />
                 <span>Paste a link (direct HTTPS audio)</span>
               </span>
               {showPasteLink ? (
-                <ChevronUp className="w-4 h-4 text-white/50" />
+                <ChevronUp className="h-4 w-4 text-white/50" strokeWidth={1.6} />
               ) : (
-                <ChevronDown className="w-4 h-4 text-white/50" />
+                <ChevronDown className="h-4 w-4 text-white/50" strokeWidth={1.6} />
               )}
             </button>
 
-            {showPasteLink && (
-              <form
-                onSubmit={handleAddOrPlayDirectLink}
-                className="px-4 pb-4 pt-1 space-y-3.5 border-t border-white/[0.06]"
-              >
-                <p className="text-[12px] text-white/56 leading-relaxed">
-                  Paste a direct HTTPS MP3, M4A, or AAC audio link. Private/local addresses are blocked automatically.
-                </p>
-
-                {customError && (
-                  <p role="alert" className="text-[12px] text-rose-300">
-                    {customError}
-                  </p>
-                )}
-
-                <input
-                  type="url"
-                  value={customUrl}
-                  onChange={(e) => {
-                    setCustomUrl(e.target.value);
-                    setCustomError(null);
-                  }}
-                  placeholder="https://example.com/song.mp3"
-                  className="liquid-glass-inner w-full px-4 py-2.5 min-h-[44px] rounded-[16px] text-[13px] text-white/94 placeholder:text-white/38"
-                />
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <input
-                    type="text"
-                    value={customTitle}
-                    onChange={(e) => setCustomTitle(e.target.value)}
-                    placeholder="Title (optional)"
-                    className="liquid-glass-inner w-full px-4 py-2.5 min-h-[44px] rounded-[16px] text-[13px] text-white/94 placeholder:text-white/38"
-                  />
-                  <input
-                    type="text"
-                    value={customArtist}
-                    onChange={(e) => setCustomArtist(e.target.value)}
-                    placeholder="Artist (optional)"
-                    className="liquid-glass-inner w-full px-4 py-2.5 min-h-[44px] rounded-[16px] text-[13px] text-white/94 placeholder:text-white/38"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={customBusy}
-                  className="glass-press w-full py-3 px-5 min-h-[44px] rounded-full text-[13px] font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                  style={{
-                    background:
-                      'linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #ffffff) 0%, var(--accent) 100%)',
-                    color: 'var(--accent-ink)',
-                  }}
+            <AnimatePresence initial={false}>
+              {showPasteLink && (
+                <motion.form
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+                  onSubmit={handleAddOrPlayDirectLink}
+                  className="overflow-hidden border-t border-white/8"
                 >
-                  <Play className="w-4 h-4 fill-current" />
-                  <span>{customBusy ? 'Verifying link…' : 'Add & play on both phones'}</span>
-                </button>
-              </form>
-            )}
+                  <div className="space-y-4 px-4 pb-5 pt-4">
+                    <p className="text-[13px] leading-relaxed text-white/62">
+                      Paste a direct HTTPS MP3, M4A, or AAC audio link. Private and local addresses are blocked automatically.
+                    </p>
+
+                    {customError && (
+                      <p role="alert" className="text-[13px] text-rose-300">
+                        {customError}
+                      </p>
+                    )}
+
+                    <input
+                      type="url"
+                      value={customUrl}
+                      onChange={(e) => {
+                        setCustomUrl(e.target.value);
+                        setCustomError(null);
+                      }}
+                      placeholder="https://example.com/song.mp3"
+                      className="min-h-[46px] w-full rounded-[12px] border border-white/10 bg-[#09090B] px-3.5 py-2.5 text-base text-white placeholder:text-white/38"
+                    />
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        value={customTitle}
+                        onChange={(e) => setCustomTitle(e.target.value)}
+                        placeholder="Title (optional)"
+                        className="min-h-[46px] w-full rounded-[12px] border border-white/10 bg-[#09090B] px-3.5 py-2.5 text-base text-white placeholder:text-white/38"
+                      />
+                      <input
+                        type="text"
+                        value={customArtist}
+                        onChange={(e) => setCustomArtist(e.target.value)}
+                        placeholder="Artist (optional)"
+                        className="min-h-[46px] w-full rounded-[12px] border border-white/10 bg-[#09090B] px-3.5 py-2.5 text-base text-white placeholder:text-white/38"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={customBusy}
+                      className="glass-press flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-5 py-3 text-[15px] font-medium text-[#09090B] disabled:opacity-45"
+                    >
+                      <Play className="h-4 w-4 fill-current" strokeWidth={1.6} />
+                      <span>{customBusy ? 'Verifying link…' : 'Add & play on both phones'}</span>
+                    </button>
+                  </div>
+                </motion.form>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       )}
 
-      {/* Tab 4: Spotify Dual Connect (hidden when spotifyEnabled === false) */}
+      {/* Tab 4: Spotify Dual Connect */}
       {spotifyEnabled && activeTab === 'spotify' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-1">
-          <div className="liquid-glass-inner p-5 rounded-[24px] space-y-3">
+        <div className="grid grid-cols-1 gap-4 py-1 md:grid-cols-2">
+          <div className="surface-flat space-y-3 rounded-[20px] p-5">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-[15px] font-medium text-white/94">Spotify Dual Connect</h3>
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.08] text-[10px] font-medium text-white/80">
-                <ShieldCheck className="w-3 h-3" style={{ color: 'var(--accent)' }} />
-                Plays even when locked
+              <h3 className="text-[17px] font-medium text-white">Spotify Dual Connect</h3>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/6 px-2.5 py-1 text-[13px] text-white/80">
+                <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.6} style={{ color: 'var(--accent)' }} />
+                Plays when locked
               </span>
             </div>
-            <p className="text-[13px] text-white/64 leading-relaxed">
+            <p className="text-[13px] leading-relaxed text-white/62">
               Link your Spotify Premium accounts using secure PKCE sign-in to keep native playback synced even with the screen locked.
             </p>
             <button
@@ -777,29 +769,22 @@ export const MusicBrowserModal: React.FC<MusicBrowserModalProps> = ({
                 if (variant === 'sheet') onClose();
                 onOpenSpotifyConnect();
               }}
-              className="glass-press mt-2 w-full py-3.5 px-5 min-h-[48px] rounded-full text-[13px] font-medium flex items-center justify-center gap-2 cursor-pointer"
-              style={{
-                background:
-                  'linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #ffffff) 0%, var(--accent) 100%)',
-                color: 'var(--accent-ink)',
-                boxShadow: '0 8px 24px -6px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.45)',
-              }}
+              className="glass-press mt-2 flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-5 py-3 text-[15px] font-medium text-[#09090B]"
             >
-              <ExternalLink className="w-4 h-4 stroke-[1.75]" />
+              <ExternalLink className="h-4 w-4" strokeWidth={1.6} />
               <span>Open Spotify Connect</span>
             </button>
           </div>
 
-          <div className="liquid-glass-inner p-5 rounded-[24px] space-y-2.5 flex flex-col justify-center">
-            <h3 className="text-[14px] font-medium text-white/88">Built-in playlist</h3>
-            <p className="text-[13px] text-white/54 leading-relaxed">
+          <div className="surface-flat flex flex-col justify-center space-y-2.5 rounded-[20px] p-5">
+            <h3 className="text-[17px] font-medium text-white">Built-in playlist</h3>
+            <p className="text-[13px] leading-relaxed text-white/62">
               All {ROMANTIC_55_PLAYLIST.length} curated tracks in the playlist tab stream directly without needing any third-party account login.
             </p>
           </div>
         </div>
       )}
 
-      {/* Liked Songs Sheet */}
       <LikedSongsSheet
         isOpen={showLikedSheet}
         onClose={() => setShowLikedSheet(false)}

@@ -15,8 +15,10 @@ import {
   Check,
   AlertCircle,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import type { UserIdentity } from '../../lib/session-state.js';
 import { LiquidGlassSheet } from '../ui/LiquidGlassSheet.js';
+import { RollingNumber } from '../ui/MotionPrimitives.js';
 import { getInMemorySessionToken } from '../../lib/api-client.js';
 import { auth } from '../../lib/firebase.js';
 import { saveRoomVoiceNote } from '../../lib/firestore-rooms.js';
@@ -495,22 +497,21 @@ export const VoiceNoteCreatorSheet: React.FC<VoiceNoteCreatorSheetProps> = ({
     <LiquidGlassSheet
       isOpen={isOpen}
       onClose={onClose}
-      title="New Voice Note"
+      title="New voice note"
       subtitle="Record or upload a private song or message (max 5 min, 15 MB)"
     >
       <form onSubmit={handleUpload} className="space-y-5">
         {error && (
           <div
             role="alert"
-            className="liquid-glass-inner px-3.5 py-2.5 rounded-[16px] text-[12px] text-rose-300 flex items-center gap-2"
+            className="flex items-center gap-2 rounded-[12px] border border-rose-400/25 bg-rose-500/10 px-3.5 py-2.5 text-[13px] text-rose-200"
           >
-            <AlertCircle className="w-4 h-4 shrink-0" />
+            <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.6} />
             <span>{error}</span>
           </div>
         )}
 
-        {/* Record vs Upload segmented control */}
-        <div className="liquid-glass-inner flex items-center gap-1 p-1 rounded-full">
+        <div className="surface-subtle flex items-center gap-1 rounded-full p-1">
           <button
             type="button"
             disabled={recordState === 'recording' || recordState === 'paused'}
@@ -518,17 +519,20 @@ export const VoiceNoteCreatorSheet: React.FC<VoiceNoteCreatorSheetProps> = ({
               setSourceMode('record');
               setError(null);
             }}
-            className="glass-press flex-1 py-2 min-h-[40px] rounded-full text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+            className="relative flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full py-2 text-[13px] font-medium transition-colors"
             style={{
-              background:
-                sourceMode === 'record'
-                  ? 'linear-gradient(145deg, rgba(255,255,255,0.22) 0%, color-mix(in srgb, var(--accent-soft) 65%, rgba(255,255,255,0.08)) 100%)'
-                  : 'transparent',
               color: sourceMode === 'record' ? 'var(--text-primary)' : 'var(--text-secondary)',
             }}
           >
-            <Mic className="w-3.5 h-3.5" />
-            <span>Record</span>
+            {sourceMode === 'record' && (
+              <motion.span
+                layoutId="voice-source-pill"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="absolute inset-0 rounded-full bg-white/12"
+              />
+            )}
+            <Mic className="relative z-10 h-4 w-4" strokeWidth={1.6} />
+            <span className="relative z-10">Record</span>
           </button>
           <button
             type="button"
@@ -537,26 +541,28 @@ export const VoiceNoteCreatorSheet: React.FC<VoiceNoteCreatorSheetProps> = ({
               setSourceMode('upload');
               setError(null);
             }}
-            className="glass-press flex-1 py-2 min-h-[40px] rounded-full text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+            className="relative flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full py-2 text-[13px] font-medium transition-colors"
             style={{
-              background:
-                sourceMode === 'upload'
-                  ? 'linear-gradient(145deg, rgba(255,255,255,0.22) 0%, color-mix(in srgb, var(--accent-soft) 65%, rgba(255,255,255,0.08)) 100%)'
-                  : 'transparent',
               color: sourceMode === 'upload' ? 'var(--text-primary)' : 'var(--text-secondary)',
             }}
           >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Upload file</span>
+            {sourceMode === 'upload' && (
+              <motion.span
+                layoutId="voice-source-pill"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="absolute inset-0 rounded-full bg-white/12"
+              />
+            )}
+            <Upload className="relative z-10 h-4 w-4" strokeWidth={1.6} />
+            <span className="relative z-10">Upload file</span>
           </button>
         </div>
 
-        {/* Record Panel */}
         {sourceMode === 'record' ? (
-          <div className="liquid-glass-inner p-4 rounded-[22px] space-y-4">
+          <div className="surface-subtle space-y-4 rounded-[20px] p-4">
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-[13px] font-medium text-white/92">
+                <div className="text-[15px] font-medium text-white">
                   {recordState === 'recording'
                     ? 'Recording…'
                     : recordState === 'paused'
@@ -565,8 +571,8 @@ export const VoiceNoteCreatorSheet: React.FC<VoiceNoteCreatorSheetProps> = ({
                     ? 'Recording ready'
                     : 'Tap to record'}
                 </div>
-                <div className="text-[11px] tabular-nums text-white/50 mt-0.5">
-                  {formatClock(elapsedSec)} / {formatClock(MAX_DURATION_SEC)}
+                <div className="mt-0.5 text-[13px] tabular-nums text-white/50">
+                  <RollingNumber value={formatClock(elapsedSec)} /> / {formatClock(MAX_DURATION_SEC)}
                 </div>
               </div>
 
@@ -575,14 +581,9 @@ export const VoiceNoteCreatorSheet: React.FC<VoiceNoteCreatorSheetProps> = ({
                   <button
                     type="button"
                     onClick={startRecording}
-                    className="glass-press px-4 py-2.5 min-h-[44px] rounded-full text-[12px] font-medium flex items-center gap-2 cursor-pointer"
-                    style={{
-                      background:
-                        'linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #ffffff) 0%, var(--accent) 100%)',
-                      color: 'var(--accent-ink)',
-                    }}
+                    className="glass-press flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full bg-white px-4 py-2.5 text-[13px] font-medium text-[#09090B]"
                   >
-                    <Mic className="w-4 h-4" />
+                    <Mic className="h-4 w-4" strokeWidth={1.6} />
                     <span>Start</span>
                   </button>
                 )}
@@ -593,21 +594,21 @@ export const VoiceNoteCreatorSheet: React.FC<VoiceNoteCreatorSheetProps> = ({
                       type="button"
                       onClick={togglePauseRecording}
                       aria-label={recordState === 'paused' ? 'Resume recording' : 'Pause recording'}
-                      className="w-11 h-11 rounded-full bg-white/[0.10] text-white/92 flex items-center justify-center cursor-pointer"
+                      className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white/10 text-white"
                     >
                       {recordState === 'paused' ? (
-                        <Play className="w-4 h-4 fill-current" />
+                        <Play className="h-4 w-4 fill-current" strokeWidth={1.6} />
                       ) : (
-                        <Pause className="w-4 h-4 fill-current" />
+                        <Pause className="h-4 w-4 fill-current" strokeWidth={1.6} />
                       )}
                     </button>
                     <button
                       type="button"
                       onClick={stopRecording}
                       aria-label="Stop recording"
-                      className="w-11 h-11 rounded-full bg-rose-500/85 text-white flex items-center justify-center cursor-pointer"
+                      className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-rose-500 text-white"
                     >
-                      <Square className="w-4 h-4 fill-current" />
+                      <Square className="h-4 w-4 fill-current" strokeWidth={1.6} />
                     </button>
                   </>
                 )}
@@ -622,41 +623,39 @@ export const VoiceNoteCreatorSheet: React.FC<VoiceNoteCreatorSheetProps> = ({
                       setElapsedSec(0);
                       setRecordState('idle');
                     }}
-                    className="px-3.5 py-2 min-h-[40px] rounded-full bg-white/[0.08] text-[12px] text-white/86 flex items-center gap-1.5 cursor-pointer"
+                    className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-white/8 px-3.5 py-2 text-[13px] text-white"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="h-4 w-4" strokeWidth={1.6} />
                     <span>Re-record</span>
                   </button>
                 )}
               </div>
             </div>
 
-            {/* Live level meter */}
             {(recordState === 'recording' || recordState === 'paused') && (
-              <div className="h-2 w-full rounded-full bg-white/[0.08] overflow-hidden">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-white/8">
                 <div
                   className="h-full rounded-full transition-[width] duration-75"
                   style={{
                     width: `${Math.max(4, Math.round(micLevel * 100))}%`,
-                    background: 'var(--accent)',
+                    backgroundColor: 'var(--accent)',
                   }}
                 />
               </div>
             )}
 
-            {/* Preview playback */}
             {audioPreviewUrl && (
-              <audio controls src={audioPreviewUrl} className="w-full h-10" />
+              <audio controls src={audioPreviewUrl} className="h-10 w-full" />
             )}
           </div>
         ) : (
-          <div className="liquid-glass-inner p-4 rounded-[22px] space-y-3">
-            <label className="flex flex-col items-center justify-center gap-2 py-5 px-4 rounded-[16px] border border-dashed border-white/20 hover:border-white/35 cursor-pointer text-center">
-              <Upload className="w-5 h-5 text-white/60" />
-              <span className="text-[13px] font-medium text-white/90">
+          <div className="surface-subtle space-y-3 rounded-[20px] p-4">
+            <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-[12px] border border-dashed border-white/20 px-4 py-5 text-center hover:border-white/35">
+              <Upload className="h-5 w-5 text-white/62" strokeWidth={1.6} />
+              <span className="text-[15px] font-medium text-white">
                 {audioBlob ? audioFilename : 'Choose audio file (MP3, M4A, WAV, OGG, WebM)'}
               </span>
-              <span className="text-[11px] text-white/48">Up to 15 MB · Max 5 minutes</span>
+              <span className="text-[13px] text-white/50">Up to 15 MB · Max 5 minutes</span>
               <input
                 type="file"
                 accept="audio/*"
@@ -665,31 +664,24 @@ export const VoiceNoteCreatorSheet: React.FC<VoiceNoteCreatorSheetProps> = ({
               />
             </label>
             {audioPreviewUrl && (
-              <audio controls src={audioPreviewUrl} className="w-full h-10" />
+              <audio controls src={audioPreviewUrl} className="h-10 w-full" />
             )}
           </div>
         )}
 
-        {/* Cover & Title */}
         <div className="flex items-start gap-4">
-          <label className="relative w-20 h-20 rounded-[18px] overflow-hidden shrink-0 cursor-pointer ring-1 ring-white/18 group">
+          <label className="group relative h-20 w-20 shrink-0 cursor-pointer overflow-hidden rounded-[12px] border border-white/12">
             {coverPreviewUrl ? (
               <img
                 src={coverPreviewUrl}
                 alt="Cover preview"
-                className="w-full h-full object-cover"
+                className="h-full w-full object-cover"
               />
             ) : (
-              <div
-                className="w-full h-full flex flex-col items-center justify-center text-white/90"
-                style={{
-                  background:
-                    'linear-gradient(145deg, color-mix(in srgb, var(--accent) 45%, #161820) 0%, #0d0e13 100%)',
-                }}
-              >
-                <span className="text-[18px] font-semibold tracking-tight">{initials || 'VN'}</span>
-                <span className="text-[9px] text-white/60 mt-0.5 flex items-center gap-0.5">
-                  <ImageIcon className="w-2.5 h-2.5" /> Cover
+              <div className="flex h-full w-full flex-col items-center justify-center bg-[#17171B] text-white">
+                <span className="text-[17px] font-semibold">{initials || 'VN'}</span>
+                <span className="mt-1 flex items-center gap-1 text-[13px] text-white/62">
+                  <ImageIcon className="h-3 w-3" strokeWidth={1.6} /> Cover
                 </span>
               </div>
             )}
@@ -701,22 +693,21 @@ export const VoiceNoteCreatorSheet: React.FC<VoiceNoteCreatorSheetProps> = ({
             />
           </label>
 
-          <div className="flex-1 space-y-2 min-w-0">
-            <label className="type-micro block">Title (required, max 60)</label>
+          <div className="min-w-0 flex-1 space-y-2">
+            <label className="type-label block">Title (required, max 60)</label>
             <input
               type="text"
               maxLength={60}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Midnight guitar, Goodnight note…"
-              className="liquid-glass-inner w-full px-3.5 py-2.5 min-h-[44px] rounded-[16px] text-[13px] text-white/94 placeholder:text-white/38"
+              className="min-h-[46px] w-full rounded-[12px] border border-white/10 bg-[#09090B] px-3.5 py-2.5 text-base text-white placeholder:text-white/38"
             />
           </div>
         </div>
 
-        {/* Credit Selector */}
         <div className="space-y-2.5">
-          <label className="type-micro block">Credit</label>
+          <label className="type-label block">Credit</label>
           <div className="grid grid-cols-4 gap-2">
             {(
               [
@@ -732,11 +723,10 @@ export const VoiceNoteCreatorSheet: React.FC<VoiceNoteCreatorSheetProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => setCreditMode(opt.id)}
-                  className="liquid-glass-inner glass-press py-2.5 px-2 min-h-[42px] rounded-[14px] text-[12px] font-medium truncate cursor-pointer"
+                  className="surface-subtle glass-press min-h-[44px] cursor-pointer truncate rounded-[12px] px-2 py-2.5 text-[13px] font-medium"
                   style={{
-                    background: selected
-                      ? 'color-mix(in srgb, var(--accent-soft) 72%, rgba(255,255,255,0.1))'
-                      : undefined,
+                    backgroundColor: selected ? 'var(--accent-soft)' : undefined,
+                    borderColor: selected ? 'var(--accent-border)' : undefined,
                     color: selected ? 'var(--accent)' : 'var(--text-secondary)',
                   }}
                 >
@@ -753,22 +743,21 @@ export const VoiceNoteCreatorSheet: React.FC<VoiceNoteCreatorSheetProps> = ({
               value={customCredit}
               onChange={(e) => setCustomCredit(e.target.value)}
               placeholder="Custom credit (max 24 chars)"
-              className="liquid-glass-inner w-full px-3.5 py-2.5 min-h-[44px] rounded-[16px] text-[13px] text-white/94 placeholder:text-white/38"
+              className="min-h-[46px] w-full rounded-[12px] border border-white/10 bg-[#09090B] px-3.5 py-2.5 text-base text-white placeholder:text-white/38"
             />
           )}
         </div>
 
-        {/* Upload progress */}
         {uploading && (
           <div className="space-y-1.5">
-            <div className="flex justify-between text-[11px] text-white/62">
+            <div className="flex justify-between text-[13px] text-white/62">
               <span>{uploadProgress >= 92 ? 'Processing for iPhone & Android…' : 'Uploading…'}</span>
               <span className="tabular-nums">{uploadProgress}%</span>
             </div>
-            <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/8">
               <div
                 className="h-full rounded-full transition-[width] duration-200"
-                style={{ width: `${uploadProgress}%`, background: 'var(--accent)' }}
+                style={{ width: `${uploadProgress}%`, backgroundColor: 'var(--accent)' }}
               />
             </div>
           </div>
@@ -777,15 +766,9 @@ export const VoiceNoteCreatorSheet: React.FC<VoiceNoteCreatorSheetProps> = ({
         <button
           type="submit"
           disabled={uploading || !audioBlob || !title.trim()}
-          className="glass-press w-full py-3.5 px-5 min-h-[48px] rounded-full text-[13px] font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-          style={{
-            background:
-              'linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #ffffff) 0%, var(--accent) 100%)',
-            color: 'var(--accent-ink)',
-            boxShadow: '0 8px 24px -6px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.45)',
-          }}
+          className="glass-press flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-5 py-3 text-[15px] font-medium text-[#09090B] hover:bg-white/92 disabled:opacity-45"
         >
-          <Check className="w-4 h-4 stroke-[2]" />
+          <Check className="h-4 w-4" strokeWidth={1.8} />
           <span>{uploading ? 'Saving voice note…' : 'Save & share in room'}</span>
         </button>
       </form>

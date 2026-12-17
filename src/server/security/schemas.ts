@@ -23,9 +23,11 @@ export const JoinRoomBodySchema = z.object({
 });
 
 export const SyncBridgeBodySchema = z.object({
-  roomId: z.string().trim().min(4).max(128).regex(/^[a-zA-Z0-9_-]+$/),
-  roomCode: z.string().trim().min(4).max(128),
+  roomId: z.string().trim().min(8).max(128).regex(/^room_[a-zA-Z0-9_-]+$/),
+  roomCode: z.string().trim().min(16).max(128),
   slot: SlotSchema,
+  inviteKey: z.string().trim().max(256).optional(),
+  firebaseIdToken: z.string().trim().min(20).max(4096).optional(),
   listenerNames: z
     .object({
       SAKSHAM: z.string().trim().min(1).max(32),

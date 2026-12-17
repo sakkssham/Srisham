@@ -4,10 +4,12 @@
  */
 
 import React, { useState, useMemo } from 'react';
+import { motion } from 'motion/react';
 import { Heart, Play, Shuffle, X } from 'lucide-react';
 import type { TrackMetadata, UserIdentity } from '../../lib/session-state.js';
 import type { RoomLikesState } from '../../hooks/useRoomMediaData.js';
 import { LiquidGlassSheet } from '../ui/LiquidGlassSheet.js';
+import { StaggerItem, StaggerList } from '../ui/MotionPrimitives.js';
 import { ArtworkIllustration } from '../ArtworkIllustration.js';
 import { formatDuration } from '../MusicBrowserModal.js';
 
@@ -108,12 +110,11 @@ export const LikedSongsSheet: React.FC<LikedSongsSheetProps> = ({
     <LiquidGlassSheet
       isOpen={isOpen}
       onClose={onClose}
-      title="Liked Songs"
+      title="Liked songs"
       subtitle="Saved together in this room"
     >
-      <div className="space-y-4">
-        {/* Segmented tabs: Both · Him · Her */}
-        <div className="liquid-glass-inner flex items-center gap-1 p-1 rounded-full">
+      <div className="space-y-5">
+        <div className="surface-subtle flex items-center gap-1 rounded-full p-1">
           {tabs.map((tab) => {
             const selected = activeTab === tab.id;
             return (
@@ -121,71 +122,71 @@ export const LikedSongsSheet: React.FC<LikedSongsSheetProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className="glass-press flex-1 px-3 py-2 min-h-[40px] rounded-full text-[12px] font-medium whitespace-nowrap cursor-pointer transition-all"
+                className="relative flex-1 min-h-[44px] cursor-pointer whitespace-nowrap rounded-full px-3 py-2 text-[13px] font-medium transition-colors"
                 style={{
-                  background: selected
-                    ? 'linear-gradient(145deg, rgba(255,255,255,0.22) 0%, color-mix(in srgb, var(--accent-soft) 65%, rgba(255,255,255,0.08)) 100%)'
-                    : 'transparent',
                   color: selected ? 'var(--text-primary)' : 'var(--text-secondary)',
                 }}
               >
-                {tab.label} ({tab.count})
+                {selected && (
+                  <motion.span
+                    layoutId="liked-tab-pill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    className="absolute inset-0 rounded-full bg-white/12"
+                  />
+                )}
+                <span className="relative z-10">
+                  {tab.label} ({tab.count})
+                </span>
               </button>
             );
           })}
         </div>
 
-        {/* Play All / Shuffle */}
         {items.length > 0 && (
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => handlePlayAll(false)}
-              className="glass-press flex-1 py-2.5 px-4 min-h-[44px] rounded-full text-[12px] font-medium flex items-center justify-center gap-2 cursor-pointer"
-              style={{
-                background:
-                  'linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #ffffff) 0%, var(--accent) 100%)',
-                color: 'var(--accent-ink)',
-              }}
+              className="glass-press flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-4 py-2.5 text-[13px] font-medium text-[#09090B]"
             >
-              <Play className="w-3.5 h-3.5 fill-current" />
+              <Play className="h-4 w-4 fill-current" strokeWidth={1.6} />
               <span>Play all</span>
             </button>
             <button
               type="button"
               onClick={() => handlePlayAll(true)}
-              className="liquid-glass-inner glass-press flex-1 py-2.5 px-4 min-h-[44px] rounded-full text-[12px] font-medium text-white/90 flex items-center justify-center gap-2 cursor-pointer"
+              className="surface-subtle glass-press flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-white"
             >
-              <Shuffle className="w-3.5 h-3.5 stroke-[1.75]" style={{ color: 'var(--accent)' }} />
+              <Shuffle className="h-4 w-4" strokeWidth={1.6} style={{ color: 'var(--accent)' }} />
               <span>Shuffle</span>
             </button>
           </div>
         )}
 
-        {/* List */}
         {items.length === 0 ? (
-          <div className="py-12 flex flex-col items-center text-center gap-3">
-            <div className="liquid-glass-inner w-12 h-12 rounded-full flex items-center justify-center text-white/44">
-              <Heart className="w-5 h-5 stroke-[1.5]" />
+          <div className="flex flex-col items-center gap-3 py-12 text-center">
+            <div className="surface-subtle flex h-12 w-12 items-center justify-center rounded-full text-white/50">
+              <Heart className="h-5 w-5" strokeWidth={1.6} />
             </div>
-            <p className="text-[13px] text-white/64 max-w-[260px]">
+            <p className="max-w-[260px] text-[13px] text-white/62">
               {activeTab === 'both'
                 ? 'Songs you both like appear here automatically.'
                 : 'No liked songs yet. Tap the heart beside any song to save it.'}
             </p>
           </div>
         ) : (
-          <div className="space-y-1.5">
-            {items.map((item) => {
+          <StaggerList className="snap-y snap-proximity divide-y divide-white/8">
+            {items.map((item, idx) => {
               const track = toTrackMetadata(item);
               const isCurrent =
                 currentTrackId === track.id || currentTrackId === item.trackKey;
 
               return (
-                <div
+                <StaggerItem
                   key={item.trackKey}
-                  className={`flex items-center justify-between gap-2 px-3 py-2 min-h-[60px] rounded-[18px] transition-colors ${
-                    isCurrent ? 'liquid-glass-inner' : 'hover:bg-white/[0.045]'
+                  index={idx}
+                  className={`snap-start flex min-h-[64px] items-center justify-between gap-2 py-2.5 ${
+                    isCurrent ? 'rounded-[12px] bg-white/[0.04] px-2.5' : ''
                   }`}
                 >
                   <button
@@ -194,24 +195,24 @@ export const LikedSongsSheet: React.FC<LikedSongsSheetProps> = ({
                       onPlayTrack(track);
                       onClose();
                     }}
-                    className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
                   >
-                    <div className="w-11 h-11 rounded-[12px] overflow-hidden shrink-0 ring-1 ring-white/15">
+                    <div className="h-11 w-11 shrink-0 overflow-hidden rounded-[12px] border border-white/10">
                       <ArtworkIllustration
                         albumArtUrl={item.albumArtUrl}
                         title={item.title}
                         artist={item.artist}
-                        className="w-full h-full"
+                        className="h-full w-full"
                       />
                     </div>
                     <div className="min-w-0">
                       <div
-                        className="text-[14px] font-medium truncate"
+                        className="truncate text-[15px] font-medium"
                         style={{ color: isCurrent ? 'var(--accent)' : 'var(--text-primary)' }}
                       >
                         {item.title}
                       </div>
-                      <div className="text-[12px] text-white/58 truncate mt-0.5">
+                      <div className="mt-0.5 truncate text-[13px] text-white/62">
                         {item.artist} · {formatDuration(item.durationMs)}
                       </div>
                     </div>
@@ -222,15 +223,15 @@ export const LikedSongsSheet: React.FC<LikedSongsSheetProps> = ({
                       type="button"
                       onClick={() => onToggleLike(track)}
                       aria-label={`Remove ${item.title} from your likes`}
-                      className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full hover:bg-white/[0.08] text-white/55 hover:text-white/92 flex items-center justify-center shrink-0 cursor-pointer"
+                      className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-full text-white/50 hover:bg-white/6 hover:text-white"
                     >
-                      <X className="w-4 h-4 stroke-[1.75]" />
+                      <X className="h-4 w-4" strokeWidth={1.6} />
                     </button>
                   )}
-                </div>
+                </StaggerItem>
               );
             })}
-          </div>
+          </StaggerList>
         )}
       </div>
     </LiquidGlassSheet>

@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { UserIdentity } from '../lib/session-state.js';
+import { motion } from 'motion/react';
 import {
   RotateCcw,
   Check,
@@ -19,7 +20,16 @@ import {
   RefreshCw,
   Smartphone,
   ShieldAlert,
+  Minus,
+  Plus,
 } from 'lucide-react';
+import {
+  UI_SCALE_MIN,
+  UI_SCALE_MAX,
+  UI_SCALE_PRESETS,
+  getClosestPresetId,
+} from '../lib/ui-scale.js';
+import { RollingNumber } from './ui/MotionPrimitives.js';
 import {
   triggerHeartbeatHaptic,
   stopHeartbeatHapticStream,
@@ -86,6 +96,8 @@ interface SettingsModalProps {
   onToggleKeepScreenOn?: (val: boolean) => void;
   visualEffectsFull?: boolean;
   onToggleVisualEffectsFull?: (val: boolean) => void;
+  uiScale?: number;
+  onChangeUiScale?: (scale: number) => void;
 }
 
 function formatMb(bytes: number): string {
@@ -109,6 +121,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleKeepScreenOn,
   visualEffectsFull = false,
   onToggleVisualEffectsFull,
+  uiScale = 1,
+  onChangeUiScale,
 }) => {
   const [roomInfo, setRoomInfo] = useState<RoomMeSummary | null>(null);
   const [revealedCode, setRevealedCode] = useState<string | null>(null);
@@ -476,48 +490,114 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         isOpen={isOpen}
         onClose={onClose}
         title="Settings"
-        subtitle="Room, playback reliability & tactile haptics"
+        subtitle="Display size, room, playback & tactile haptics"
       >
-        <div className="space-y-7 pb-3">
+        <div className="space-y-9 pb-4">
           {roomNotice && (
-            <div className="liquid-glass-inner px-4 py-2.5 rounded-[16px] text-[12px] text-emerald-200">
+            <div className="surface-subtle rounded-[12px] px-4 py-3 text-[13px] text-emerald-200">
               {roomNotice}
             </div>
           )}
           {roomError && (
-            <div role="alert" className="px-4 py-2.5 rounded-[16px] bg-rose-500/15 text-[12px] text-rose-200">
+            <div role="alert" className="rounded-[12px] border border-rose-400/25 bg-rose-500/10 px-4 py-3 text-[13px] text-rose-200">
               {roomError}
             </div>
           )}
 
-          {/* ROOM SECTION */}
-          <div className="space-y-3">
-            <span className="type-micro block">Room</span>
+          {/* Display size / layout density */}
+          {onChangeUiScale && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="type-label">Display size</span>
+                <span className="text-[13px] font-medium text-white/75">
+                  <RollingNumber value={Math.round(uiScale * 100)} />%
+                </span>
+              </div>
 
-            {/* Tap-to-reveal room code */}
-            <div className="liquid-glass-inner p-3.5 rounded-[20px] space-y-3">
+              <div className="surface-subtle space-y-4 rounded-[20px] p-4">
+                <div className="grid grid-cols-4 gap-1 rounded-full bg-[#09090B]/80 p-1">
+                  {UI_SCALE_PRESETS.map((preset) => {
+                    const active = getClosestPresetId(uiScale) === preset.id && Math.abs(uiScale - preset.scale) < 0.03;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onChangeUiScale(preset.scale)}
+                        aria-pressed={active}
+                        className="relative flex min-h-[44px] cursor-pointer items-center justify-center rounded-full px-1.5 py-2 text-[12px] font-medium transition-colors"
+                        style={{
+                          color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="display-scale-pill"
+                            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                            className="absolute inset-0 rounded-full bg-white/12"
+                          />
+                        )}
+                        <span className="relative z-10 whitespace-nowrap">{preset.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <button
+                    type="button"
+                    disabled={uiScale <= UI_SCALE_MIN}
+                    onClick={() => onChangeUiScale(Math.max(UI_SCALE_MIN, uiScale - 0.03))}
+                    aria-label="Decrease display size"
+                    className="surface-flat glass-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-full text-white disabled:opacity-35"
+                  >
+                    <Minus className="h-4 w-4" strokeWidth={1.6} />
+                  </button>
+
+                  <p className="min-w-0 flex-1 text-center text-[13px] leading-snug text-white/62">
+                    Scales artwork, controls, and spacing to fit your screen cleanly without zooming.
+                  </p>
+
+                  <button
+                    type="button"
+                    disabled={uiScale >= UI_SCALE_MAX}
+                    onClick={() => onChangeUiScale(Math.min(UI_SCALE_MAX, uiScale + 0.03))}
+                    aria-label="Increase display size"
+                    className="surface-flat glass-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-full text-white disabled:opacity-35"
+                  >
+                    <Plus className="h-4 w-4" strokeWidth={1.6} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Room section */}
+          <div className="space-y-3">
+            <span className="type-label block">Room</span>
+
+            <div className="surface-subtle space-y-3 rounded-[20px] p-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-[11px] text-white/48">Room code</div>
-                  <div className="font-mono text-[13px] text-white/92 truncate mt-0.5 select-all">
+                  <div className="text-[13px] text-white/50">Room code</div>
+                  <div className="mt-0.5 select-all truncate font-mono text-[13px] text-white">
                     {revealedCode || '••••-••••-••••-••••'}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <button
                     type="button"
                     onClick={handleToggleReveal}
                     aria-label={revealedCode ? 'Hide room code' : 'Reveal room code'}
-                    className="liquid-glass-inner glass-press w-9 h-9 rounded-full flex items-center justify-center text-white/75 hover:text-white cursor-pointer"
+                    className="surface-flat glass-press flex h-10 w-10 cursor-pointer items-center justify-center rounded-full text-white/75 hover:text-white"
                   >
-                    {revealedCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    {revealedCode ? <EyeOff className="h-4 w-4" strokeWidth={1.6} /> : <Eye className="h-4 w-4" strokeWidth={1.6} />}
                   </button>
                   <button
                     type="button"
                     onClick={handleCopyCode}
-                    className="liquid-glass-inner glass-press px-3.5 py-2 min-h-[36px] rounded-full text-[12px] font-medium text-white/90 flex items-center gap-1.5 cursor-pointer"
+                    className="surface-flat glass-press flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-medium text-white"
                   >
-                    {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedCode ? <Check className="h-4 w-4 text-emerald-300" strokeWidth={1.6} /> : <Copy className="h-4 w-4" strokeWidth={1.6} />}
                     <span>{copiedCode ? 'Copied' : 'Copy'}</span>
                   </button>
                 </div>
@@ -527,9 +607,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   type="button"
                   onClick={handleCopyInviteLink}
-                  className="liquid-glass-inner glass-press flex-1 min-h-[40px] px-3.5 py-2 rounded-full text-[12px] font-medium text-white/90 flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="surface-flat glass-press flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-medium text-white"
                 >
-                  {copiedInvite ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <LinkIcon className="w-3.5 h-3.5" />}
+                  {copiedInvite ? <Check className="h-4 w-4 text-emerald-300" strokeWidth={1.6} /> : <LinkIcon className="h-4 w-4" strokeWidth={1.6} />}
                   <span>{copiedInvite ? 'Invite copied' : 'Copy 24h invite link'}</span>
                 </button>
                 <button
@@ -538,32 +618,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     setShowChangeCode((p) => !p);
                     if (!newCodeDraft) setNewCodeDraft(generateRoomCode(4));
                   }}
-                  className="liquid-glass-inner glass-press min-h-[40px] px-3.5 py-2 rounded-full text-[12px] font-medium text-white/75 hover:text-white cursor-pointer"
+                  className="surface-flat glass-press min-h-[44px] cursor-pointer rounded-full px-3.5 py-2 text-[13px] font-medium text-white/75 hover:text-white"
                 >
                   {showChangeCode ? 'Cancel' : 'Change code'}
                 </button>
               </div>
 
               {showChangeCode && (
-                <form onSubmit={handleChangeCodeSubmit} className="pt-2 space-y-2.5 border-t border-white/10">
+                <form onSubmit={handleChangeCodeSubmit} className="space-y-3 border-t border-white/8 pt-3">
                   <div className="flex items-center gap-2">
                     <input
                       type="text"
                       value={newCodeDraft}
                       onChange={(e) => setNewCodeDraft(e.target.value)}
                       placeholder="New room code (min 16 chars)"
-                      className="flex-1 px-3 py-2 bg-black/35 rounded-[14px] font-mono text-[12px] text-white/94"
+                      className="min-h-[44px] flex-1 rounded-[12px] border border-white/10 bg-[#09090B] px-3 py-2 font-mono text-base text-white"
                     />
                     <button
                       type="button"
                       onClick={() => setNewCodeDraft(generateRoomCode(4))}
                       aria-label="Regenerate code"
-                      className="w-9 h-9 rounded-full bg-white/[0.08] flex items-center justify-center text-white/80 cursor-pointer"
+                      className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white/8 text-white"
                     >
-                      <RefreshCw className="w-3.5 h-3.5" />
+                      <RefreshCw className="h-4 w-4" strokeWidth={1.6} />
                     </button>
                   </div>
-                  <label className="flex items-center gap-2 text-[12px] text-white/70 cursor-pointer">
+                  <label className="flex cursor-pointer items-center gap-2 text-[13px] text-white/75">
                     <input
                       type="checkbox"
                       checked={signOutOthers}
@@ -574,8 +654,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="submit"
                     disabled={isBusy}
-                    className="glass-press w-full py-2.5 min-h-[40px] rounded-full text-[12px] font-medium cursor-pointer"
-                    style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                    className="glass-press min-h-[44px] w-full cursor-pointer rounded-full bg-white py-2.5 text-[13px] font-medium text-[#09090B]"
                   >
                     Save new room code
                   </button>
@@ -583,20 +662,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
             </div>
 
-            {/* Paired Devices */}
             {roomInfo && roomInfo.devices.length > 0 && (
-              <div className="liquid-glass-inner p-3.5 rounded-[20px] space-y-2.5">
-                <div className="text-[11px] text-white/50">Paired devices ({roomInfo.devices.length})</div>
-                <div className="space-y-2">
+              <div className="surface-subtle space-y-2.5 rounded-[20px] p-4">
+                <div className="text-[13px] text-white/50">Paired devices ({roomInfo.devices.length})</div>
+                <div className="divide-y divide-white/8">
                   {roomInfo.devices.map((dev) => (
-                    <div key={dev.id} className="flex items-center justify-between gap-2 text-[12px]">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Smartphone className="w-3.5 h-3.5 text-white/50 shrink-0" />
-                        <span className="text-white/90 truncate">
+                    <div key={dev.id} className="flex items-center justify-between gap-2 py-2.5 text-[13px] first:pt-1 last:pb-1">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Smartphone className="h-4 w-4 shrink-0 text-white/50" strokeWidth={1.6} />
+                        <span className="truncate text-white">
                           {dev.deviceName} · {dev.slot === 'HER' ? listenerNames.HER : listenerNames.SAKSHAM}
                         </span>
                         {dev.isCurrent && (
-                          <span className="text-[10px] text-white/48 shrink-0">This phone</span>
+                          <span className="shrink-0 text-[13px] text-white/50">This phone</span>
                         )}
                       </div>
                       {!dev.isCurrent && (
@@ -604,7 +682,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleRemoveDevice(dev.id, false)}
-                          className="text-[11px] text-rose-300 hover:text-rose-200 px-2 py-1 cursor-pointer"
+                          className="cursor-pointer px-2 py-1 text-[13px] text-rose-300 hover:text-rose-200"
                         >
                           Remove
                         </button>
@@ -615,17 +693,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
 
-            {/* Room Voice Note Storage Usage + Spotify Room Toggle + ZIP Export */}
             {roomInfo && (
-              <div className="liquid-glass-inner p-3.5 rounded-[20px] space-y-3">
+              <div className="surface-subtle space-y-3.5 rounded-[20px] p-4">
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[12px]">
-                    <span className="text-white/75">Voice Notes storage</span>
-                    <span className="tabular-nums text-white/58">
+                  <div className="flex items-center justify-between text-[13px]">
+                    <span className="text-white/75">Voice notes storage</span>
+                    <span className="tabular-nums text-white/50">
                       {formatMb(roomInfo.storageUsedBytes)} / {formatMb(roomInfo.storageLimitBytes)}
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                  <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
                     <div
                       className="h-full rounded-full transition-all"
                       style={{ width: `${usedPct}%`, backgroundColor: 'var(--accent)' }}
@@ -633,18 +710,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
 
-                <label className="flex items-center justify-between gap-3 pt-1 cursor-pointer">
+                <label className="flex cursor-pointer items-center justify-between gap-3 pt-1">
                   <div>
-                    <div className="text-[13px] font-medium text-white/90">Show Spotify tab</div>
-                    <div className="text-[11px] text-white/48">
-                      Hide if you only use Playlist, Search &amp; Voice Notes
+                    <div className="text-[15px] font-medium text-white">Show Spotify tab</div>
+                    <div className="text-[13px] text-white/50">
+                      Hide if you only use Playlist, Search, and Voice Notes
                     </div>
                   </div>
                   <input
                     type="checkbox"
                     checked={roomInfo.spotifyEnabled}
                     onChange={(e) => handleToggleSpotifyEnabled(e.target.checked)}
-                    className="w-5 h-5 accent-[var(--accent)]"
+                    className="h-5 w-5 accent-[var(--accent)]"
                   />
                 </label>
 
@@ -652,24 +729,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="button"
                   disabled={isBusy}
                   onClick={handleExportRoom}
-                  className="liquid-glass-inner glass-press w-full py-2.5 min-h-[42px] rounded-full text-[12px] font-medium text-white/88 flex items-center justify-center gap-2 cursor-pointer"
+                  className="surface-flat glass-press flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-full py-2.5 text-[13px] font-medium text-white"
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  <Download className="h-4 w-4" strokeWidth={1.6} />
                   <span>Export room data &amp; voice notes (ZIP)</span>
                 </button>
               </div>
             )}
           </div>
 
-          {/* PLAYBACK & LOCK-SCREEN RELIABILITY */}
+          {/* Lock-screen & playback */}
           <div className="space-y-3">
-            <span className="type-micro block">Lock-Screen &amp; Playback</span>
-            <div className="liquid-glass-inner p-3.5 rounded-[20px] space-y-3">
+            <span className="type-label block">Lock-screen &amp; playback</span>
+            <div className="surface-subtle space-y-3 rounded-[20px] p-4">
               {onToggleKeepScreenOn && (
-                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <label className="flex cursor-pointer items-center justify-between gap-3">
                   <div>
-                    <div className="text-[13px] font-medium text-white/90">Keep screen on while playing</div>
-                    <div className="text-[11px] text-white/48">
+                    <div className="text-[15px] font-medium text-white">Keep screen on while playing</div>
+                    <div className="text-[13px] text-white/50">
                       Prevents OS sleep using Wake Lock (uses slightly more battery)
                     </div>
                   </div>
@@ -677,16 +754,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="checkbox"
                     checked={keepScreenOn}
                     onChange={(e) => onToggleKeepScreenOn(e.target.checked)}
-                    className="w-5 h-5 accent-[var(--accent)]"
+                    className="h-5 w-5 accent-[var(--accent)]"
                   />
                 </label>
               )}
 
               {onToggleVisualEffectsFull && (
-                <label className="flex items-center justify-between gap-3 pt-2 border-t border-white/10 cursor-pointer">
+                <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-white/8 pt-3">
                   <div>
-                    <div className="text-[13px] font-medium text-white/90">Visual effects: Full</div>
-                    <div className="text-[11px] text-white/48">
+                    <div className="text-[15px] font-medium text-white">Visual effects: Full</div>
+                    <div className="text-[13px] text-white/50">
                       Off by default on iPhone to protect lock-screen audio. Reload required when changing.
                     </div>
                   </div>
@@ -694,35 +771,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="checkbox"
                     checked={visualEffectsFull}
                     onChange={(e) => onToggleVisualEffectsFull(e.target.checked)}
-                    className="w-5 h-5 accent-[var(--accent)]"
+                    className="h-5 w-5 accent-[var(--accent)]"
                   />
                 </label>
               )}
             </div>
           </div>
 
-          {/* Heartbeat Haptic Pattern (preserved) */}
+          {/* Heartbeat haptics */}
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="type-micro">Heartbeat Haptics</span>
+              <span className="type-label">Heartbeat haptics</span>
               <button
                 type="button"
                 onClick={() => setIsRecordingPadOpen((p) => !p)}
-                className="text-[12px] font-medium cursor-pointer transition-opacity hover:opacity-100 opacity-80"
+                className="cursor-pointer text-[13px] font-medium"
                 style={{ color: 'var(--accent)' }}
               >
                 {isRecordingPadOpen ? 'Done' : 'Record custom'}
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2.5">
               {[
-                { id: 'physiological', label: 'Lub-Dub', desc: 'Natural pulse' },
+                { id: 'physiological', label: 'Lub-dub', desc: 'Natural pulse' },
                 { id: 'gentle', label: 'Gentle', desc: 'Soft flutter' },
                 { id: 'strong', label: 'Deep', desc: 'Firm beat' },
                 {
                   id: 'custom',
-                  label: savedCustomPattern ? 'Custom Beat' : 'Custom',
+                  label: savedCustomPattern ? 'Custom beat' : 'Custom',
                   desc: savedCustomPattern ? `${savedCustomPattern.length} steps` : 'Not recorded',
                   disabled: !savedCustomPattern,
                 },
@@ -734,28 +811,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="button"
                     disabled={preset.disabled}
                     onClick={() => handleSelectMode(preset.id as VibrationPatternMode)}
-                    className="glass-press p-3.5 rounded-[18px] text-left transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                    className="surface-subtle glass-press cursor-pointer rounded-[12px] p-3.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-35"
                     style={{
-                      backgroundColor: isSelected
-                        ? 'color-mix(in srgb, var(--accent-soft) 55%, transparent)'
-                        : 'rgba(255, 255, 255, 0.035)',
+                      backgroundColor: isSelected ? 'var(--accent-soft)' : undefined,
+                      borderColor: isSelected ? 'var(--accent-border)' : undefined,
                     }}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13px] font-medium text-white/92">{preset.label}</span>
+                      <span className="text-[15px] font-medium text-white">{preset.label}</span>
                       {isSelected && (
-                        <Check className="w-3.5 h-3.5 stroke-[2]" style={{ color: 'var(--accent)' }} />
+                        <Check className="h-4 w-4" strokeWidth={1.8} style={{ color: 'var(--accent)' }} />
                       )}
                     </div>
-                    <span className="text-[11px] text-white/48 mt-0.5 block">{preset.desc}</span>
+                    <span className="mt-0.5 block text-[13px] text-white/50">{preset.desc}</span>
                   </button>
                 );
               })}
             </div>
 
             {isRecordingPadOpen && (
-              <div className="pt-3 space-y-4">
-                <p className="text-[12px] text-white/55">Tap or hold to record your rhythm.</p>
+              <div className="space-y-4 pt-3">
+                <p className="text-[13px] text-white/62">Tap or hold to record your rhythm.</p>
                 <div className="flex justify-center">
                   <button
                     type="button"
@@ -763,18 +839,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onPointerUp={handlePadPointerUp}
                     onPointerCancel={handlePadPointerUp}
                     onContextMenu={(e) => e.preventDefault()}
-                    className={`w-24 h-24 rounded-full liquid-glass flex flex-col items-center justify-center gap-1 select-none touch-none cursor-pointer transition-transform duration-150 ${
+                    className={`surface-flat flex h-24 w-24 cursor-pointer touch-none select-none flex-col items-center justify-center gap-1 rounded-full transition-transform duration-150 ${
                       isPadPressed ? 'scale-92' : 'scale-100'
                     }`}
                   >
                     <Heart
-                      className="w-7 h-7 stroke-[1.75]"
+                      className="h-7 w-7"
+                      strokeWidth={1.6}
                       style={{
                         color: isPadPressed ? 'var(--accent)' : 'rgba(255,255,255,0.75)',
                         fill: isPadPressed ? 'var(--accent)' : 'none',
                       }}
                     />
-                    <span className="text-[11px] text-white/62">
+                    <span className="text-[13px] text-white/62">
                       {isPadPressed ? 'Hold' : isRecording ? 'Tap' : 'Start'}
                     </span>
                   </button>
@@ -786,18 +863,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       type="button"
                       disabled={isPlayingPreview}
                       onClick={handlePreviewRecorded}
-                      className="glass-press flex-1 py-2.5 px-3 rounded-full bg-white/[0.06] text-[12px] font-medium text-white/88 flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="surface-flat glass-press flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 py-2.5 text-[13px] font-medium text-white"
                     >
-                      <Play className="w-3.5 h-3.5 stroke-[1.75]" />
+                      <Play className="h-4 w-4" strokeWidth={1.6} />
                       <span>{isPlayingPreview ? 'Playing' : 'Test'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={handleSaveRecordedPattern}
-                      className="glass-press flex-1 py-2.5 px-3 rounded-full text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
-                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-ink)' }}
+                      className="glass-press flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-white px-3 py-2.5 text-[13px] font-medium text-[#09090B]"
                     >
-                      <Check className="w-3.5 h-3.5 stroke-[2]" />
+                      <Check className="h-4 w-4" strokeWidth={1.8} />
                       <span>{saveNotice || 'Save'}</span>
                     </button>
                     {savedCustomPattern && (
@@ -805,9 +881,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="button"
                         onClick={handleDeleteCustomPattern}
                         aria-label="Delete custom pattern"
-                        className="w-10 h-10 rounded-full bg-white/[0.05] flex items-center justify-center text-white/55 hover:text-white/90 cursor-pointer"
+                        className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-white/8 text-white/62 hover:text-white"
                       >
-                        <Trash2 className="w-3.5 h-3.5 stroke-[1.75]" />
+                        <Trash2 className="h-4 w-4" strokeWidth={1.6} />
                       </button>
                     )}
                   </div>
@@ -816,7 +892,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
           </div>
 
-          {/* Quick Links, Leave Device & Delete Room */}
+          {/* Quick links, Leave & Delete */}
           <div className="space-y-2.5 pt-1">
             {onOpenCustomization && (
               <button
@@ -825,46 +901,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClose();
                   onOpenCustomization();
                 }}
-                className="glass-press w-full py-3.5 px-4 min-h-[46px] rounded-full bg-white/[0.045] hover:bg-white/[0.08] text-[13px] font-medium text-white/88 cursor-pointer"
+                className="surface-subtle glass-press min-h-[48px] w-full cursor-pointer rounded-full px-4 py-3 text-[15px] font-medium text-white hover:bg-white/6"
               >
-                Mood &amp; Atmosphere
+                Mood &amp; atmosphere
               </button>
             )}
 
             <button
               type="button"
               onClick={() => setShowNamesModal(true)}
-              className="glass-press w-full py-3.5 px-4 min-h-[46px] rounded-full bg-white/[0.045] hover:bg-white/[0.08] text-[13px] font-medium text-white/88 cursor-pointer"
+              className="surface-subtle glass-press min-h-[48px] w-full cursor-pointer rounded-full px-4 py-3 text-[15px] font-medium text-white hover:bg-white/6"
             >
-              Edit Listener Names
+              Edit listener names
             </button>
 
             {!confirmLeave ? (
               <button
                 type="button"
                 onClick={() => setConfirmLeave(true)}
-                className="glass-press w-full py-3.5 px-4 min-h-[46px] rounded-full text-[13px] font-medium text-white/62 hover:text-white/92 flex items-center justify-center gap-2 cursor-pointer"
+                className="glass-press flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-3 text-[13px] font-medium text-white/62 hover:text-white"
               >
-                <RotateCcw className="w-3.5 h-3.5 stroke-[1.75]" />
+                <RotateCcw className="h-4 w-4" strokeWidth={1.6} />
                 <span>Leave room on this device</span>
               </button>
             ) : (
-              <div className="liquid-glass-inner p-3.5 rounded-[20px] space-y-2.5">
-                <p className="text-[12px] text-white/70 leading-relaxed text-center">
+              <div className="surface-subtle space-y-3 rounded-[20px] p-4">
+                <p className="text-center text-[13px] leading-relaxed text-white/75">
                   Your room, voice notes, and notes stay permanently saved. You can rejoin in one tap anytime.
                 </p>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setConfirmLeave(false)}
-                    className="glass-press flex-1 py-2.5 min-h-[42px] rounded-full bg-white/[0.05] text-[12px] font-medium text-white/75 cursor-pointer"
+                    className="surface-flat glass-press min-h-[44px] flex-1 cursor-pointer rounded-full py-2.5 text-[13px] font-medium text-white/75"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
                     onClick={handleLeaveRoom}
-                    className="glass-press flex-1 py-2.5 min-h-[42px] rounded-full bg-white/[0.14] text-[12px] font-medium text-white/94 cursor-pointer"
+                    className="glass-press min-h-[44px] flex-1 cursor-pointer rounded-full bg-white py-2.5 text-[13px] font-medium text-[#09090B]"
                   >
                     Leave room
                   </button>
@@ -876,14 +952,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => setShowDeleteConfirm(true)}
-                className="glass-press w-full py-3 px-4 min-h-[44px] rounded-full text-[12px] font-medium text-rose-300/75 hover:text-rose-200 flex items-center justify-center gap-1.5 cursor-pointer"
+                className="glass-press flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 py-3 text-[13px] font-medium text-rose-300 hover:text-rose-200"
               >
-                <ShieldAlert className="w-3.5 h-3.5" />
+                <ShieldAlert className="h-4 w-4" strokeWidth={1.6} />
                 <span>Delete room permanently</span>
               </button>
             ) : (
-              <div className="liquid-glass-inner p-4 rounded-[20px] space-y-3 border border-rose-400/25">
-                <p className="text-[12px] text-rose-200 leading-relaxed">
+              <div className="space-y-3 rounded-[20px] border border-rose-400/25 bg-rose-500/8 p-4">
+                <p className="text-[13px] leading-relaxed text-rose-200">
                   This permanently deletes all room songs, likes, voice notes, drawings, and notes for both phones. Type <strong>DELETE ROOM</strong> to confirm.
                 </p>
                 <input
@@ -891,7 +967,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   value={deleteTyped}
                   onChange={(e) => setDeleteTyped(e.target.value)}
                   placeholder="DELETE ROOM"
-                  className="w-full px-3.5 py-2.5 bg-black/40 rounded-[14px] font-mono text-[12px] text-white/94"
+                  className="min-h-[44px] w-full rounded-[12px] border border-white/10 bg-[#09090B] px-3.5 py-2.5 font-mono text-base text-white"
                 />
                 <div className="flex gap-2">
                   <button
@@ -900,7 +976,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       setShowDeleteConfirm(false);
                       setDeleteTyped('');
                     }}
-                    className="glass-press flex-1 py-2.5 min-h-[40px] rounded-full bg-white/[0.06] text-[12px] text-white/80 cursor-pointer"
+                    className="surface-flat glass-press min-h-[44px] flex-1 cursor-pointer rounded-full py-2.5 text-[13px] text-white/75"
                   >
                     Cancel
                   </button>
@@ -908,7 +984,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="button"
                     disabled={isBusy || deleteTyped.trim() !== 'DELETE ROOM'}
                     onClick={handleDeleteRoom}
-                    className="glass-press flex-1 py-2.5 min-h-[40px] rounded-full bg-rose-500/35 text-[12px] font-medium text-rose-100 disabled:opacity-35 cursor-pointer"
+                    className="glass-press min-h-[44px] flex-1 cursor-pointer rounded-full bg-rose-500 py-2.5 text-[13px] font-medium text-white disabled:opacity-35"
                   >
                     Delete forever
                   </button>

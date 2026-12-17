@@ -4,6 +4,7 @@
  */
 
 import React, { useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Battery,
   BatteryCharging,
@@ -22,6 +23,7 @@ import type { BackgroundPlaybackDiagnostics } from '../../hooks/useAudioPlayer.j
 import { formatTimeAgo, formatTimeAgoCompact } from '../../lib/time-ago.js';
 import { LiquidGlassSheet } from '../ui/LiquidGlassSheet.js';
 import { LiquidGlassPage } from '../ui/LiquidGlassPage.js';
+import { RollingNumber, StaggerItem, StaggerList } from '../ui/MotionPrimitives.js';
 import { apiJson } from '../../lib/api-client.js';
 
 interface TogetherStatusViewProps {
@@ -48,11 +50,6 @@ interface TogetherStatusViewProps {
   onOpenNames: () => void;
 }
 
-/**
- * Calm Apple Liquid Glass "Together" page for shared sync status,
- * earphone latency trim, device battery, one-time invite link,
- * host takeover, and lock-screen background playback diagnostics.
- */
 export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
   isOpen,
   onClose,
@@ -87,8 +84,8 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
   const partnerName = partnerIdentity === 'HER' ? herName : sakshamName;
   const liveGapMs = partnerIsConnected ? (rtt ? rtt / 2 : 8.5).toFixed(1) : null;
 
-  // Allow host takeover when current host is partner and partner has been offline >= 30s
-  const partnerOfflineSince = slotOfflineSince?.[partnerIdentity] ?? lastActive?.[partnerIdentity] ?? null;
+  const partnerOfflineSince =
+    slotOfflineSince?.[partnerIdentity] ?? lastActive?.[partnerIdentity] ?? null;
   const canTakeoverHost =
     sessionState.controller === partnerIdentity &&
     !partnerIsConnected &&
@@ -125,7 +122,7 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
     const isCharging = bat?.charging;
 
     if (level === null) {
-      return <span className="text-[12px] text-white/38">Away</span>;
+      return <span className="text-[13px] text-white/38">Away</span>;
     }
 
     return (
@@ -133,16 +130,18 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
         type="button"
         disabled={!isMe}
         onClick={isMe ? () => setShowBatteryPicker((p) => !p) : undefined}
-        className={`flex items-center gap-1.5 text-[12px] tabular-nums text-white/64 ${
-          isMe ? 'hover:text-white/94 cursor-pointer' : 'cursor-default'
+        className={`flex items-center gap-1.5 text-[13px] tabular-nums text-white/62 ${
+          isMe ? 'cursor-pointer hover:text-white' : 'cursor-default'
         }`}
       >
         {isCharging ? (
-          <BatteryCharging className="w-3.5 h-3.5 stroke-[1.75]" style={{ color: 'var(--accent)' }} />
+          <BatteryCharging className="h-4 w-4" strokeWidth={1.6} style={{ color: 'var(--accent)' }} />
         ) : (
-          <Battery className="w-3.5 h-3.5 stroke-[1.75]" />
+          <Battery className="h-4 w-4" strokeWidth={1.6} />
         )}
-        <span>{level}%</span>
+        <span>
+          <RollingNumber value={level} />%
+        </span>
       </button>
     );
   };
@@ -153,143 +152,153 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
     : `${partnerName} was last here ${formatTimeAgo(lastActive?.[partnerIdentity])}`;
 
   const body = (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6 pt-1 pb-2">
-      {/* Left Column: Sync Gap + Earphone Trim + Background Playback Check */}
-      <div className="space-y-5">
-        <div className="liquid-glass-inner p-5 rounded-[24px] flex items-end justify-between gap-4">
-          <div>
-            <span className="type-micro block">Sync Gap</span>
-            <div className="mt-2 flex items-baseline gap-1.5">
-              {liveGapMs ? (
-                <>
-                  <span
-                    className="type-display text-[38px] tabular-nums leading-none"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    {liveGapMs}
-                  </span>
-                  <span className="text-[12px] font-medium text-white/54">ms</span>
-                </>
-              ) : (
-                <span className="type-display text-[28px] text-white/54 leading-none">
-                  Standing by
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="text-right text-[12px] tabular-nums text-white/50 space-y-0.5">
-            <div>Ping {Math.round(rtt || 0)} ms</div>
-            <div>Offset {Math.round(offset || 0)} ms</div>
-          </div>
-        </div>
-
-        <div className="liquid-glass-inner p-5 rounded-[24px] space-y-3">
-          <span className="type-micro block">Earphone Trim</span>
-          <div className="flex items-center justify-between gap-4 pt-1">
-            <button
-              type="button"
-              onClick={() => onDelayTrimChange(Math.max(-500, delayTrimMs - 5))}
-              aria-label="Decrease earphone trim by 5 milliseconds"
-              className="liquid-glass-inner glass-press w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-white/88 cursor-pointer"
-            >
-              <Minus className="w-4 h-4 stroke-[1.75]" />
-            </button>
-
-            <div className="text-center">
-              <div className="text-[16px] font-medium tabular-nums text-white/94">
-                {delayTrimMs > 0 ? `+${delayTrimMs}` : delayTrimMs} ms
+    <div className="grid grid-cols-1 gap-8 md:grid-cols-2 md:gap-10">
+      {/* Left column */}
+      <StaggerList className="space-y-6">
+        <StaggerItem index={0}>
+          <div className="surface-flat flex items-end justify-between gap-4 rounded-[20px] p-5">
+            <div>
+              <span className="type-label block">Sync gap</span>
+              <div className="mt-2 flex items-baseline gap-1.5">
+                {liveGapMs ? (
+                  <>
+                    <RollingNumber
+                      value={liveGapMs}
+                      className="type-hero tabular-nums leading-none"
+                      style={{ color: 'var(--accent)' }}
+                    />
+                    <span className="text-[13px] font-medium text-white/62">ms</span>
+                  </>
+                ) : (
+                  <span className="type-title text-white/62">Standing by</span>
+                )}
               </div>
-              <div className="text-[11px] text-white/48 mt-0.5">Bluetooth compensation</div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onDelayTrimChange(Math.min(500, delayTrimMs + 5))}
-              aria-label="Increase earphone trim by 5 milliseconds"
-              className="liquid-glass-inner glass-press w-11 h-11 min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-white/88 cursor-pointer"
-            >
-              <Plus className="w-4 h-4 stroke-[1.75]" />
-            </button>
+            <div className="space-y-1 text-right text-[13px] tabular-nums text-white/50">
+              <div>
+                Ping <RollingNumber value={Math.round(rtt || 0)} /> ms
+              </div>
+              <div>
+                Offset <RollingNumber value={Math.round(offset || 0)} /> ms
+              </div>
+            </div>
           </div>
-        </div>
+        </StaggerItem>
 
-        {/* Phase 4: Background Playback Check diagnostics */}
-        {playbackDiagnostics && (
-          <div className="liquid-glass-inner p-5 rounded-[24px] space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="type-micro flex items-center gap-1.5">
-                <Radio className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                <span>Background Playback Check</span>
-              </span>
-              <span
-                className="text-[11px] font-medium"
-                style={{
-                  color:
-                    playbackDiagnostics.sourceMode === 'spotify'
-                      ? '#34d399'
-                      : 'var(--accent)',
-                }}
+        <StaggerItem index={1}>
+          <div className="surface-flat space-y-3 rounded-[20px] p-5">
+            <span className="type-label block">Earphone trim</span>
+            <div className="flex items-center justify-between gap-4 pt-1">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.9 }}
+                onClick={() => onDelayTrimChange(Math.max(-500, delayTrimMs - 5))}
+                aria-label="Decrease earphone trim by 5 milliseconds"
+                className="surface-subtle flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white"
               >
-                {playbackDiagnostics.lockScreenReliability}
-              </span>
-            </div>
+                <Minus className="h-4 w-4" strokeWidth={1.6} />
+              </motion.button>
 
-            <div className="grid grid-cols-2 gap-2 text-[12px]">
-              <div className="p-2.5 rounded-[14px] bg-white/[0.03]">
-                <div className="text-white/48 text-[11px]">App Mode</div>
-                <div className="text-white/90 font-medium mt-0.5">
-                  {playbackDiagnostics.isStandalonePwa ? 'Installed PWA' : 'Browser Tab'}
+              <div className="text-center">
+                <div className="text-[17px] font-medium tabular-nums text-white">
+                  {delayTrimMs > 0 ? '+' : ''}
+                  <RollingNumber value={delayTrimMs} /> ms
                 </div>
+                <div className="mt-0.5 text-[13px] text-white/50">Bluetooth compensation</div>
               </div>
-              <div className="p-2.5 rounded-[14px] bg-white/[0.03]">
-                <div className="text-white/48 text-[11px]">Lock Controls</div>
-                <div className="text-white/90 font-medium mt-0.5">
-                  {playbackDiagnostics.mediaSessionSupported ? 'Media Session On' : 'Unsupported'}
-                </div>
-              </div>
-              <div className="p-2.5 rounded-[14px] bg-white/[0.03]">
-                <div className="text-white/48 text-[11px]">Audio Graph</div>
-                <div className="text-white/90 font-medium mt-0.5">
-                  {playbackDiagnostics.visualEffectsFull ? 'Full (Opt-in)' : 'iOS-Safe Direct'}
-                </div>
-              </div>
-              <div className="p-2.5 rounded-[14px] bg-white/[0.03]">
-                <div className="text-white/48 text-[11px]">Wake Lock</div>
-                <div className="text-white/90 font-medium mt-0.5">
-                  {playbackDiagnostics.wakeLockActive
-                    ? 'Screen Awake'
-                    : playbackDiagnostics.keepScreenOn
-                    ? 'Ready'
-                    : 'Off'}
-                </div>
-              </div>
-            </div>
 
-            <p className="text-[11px] text-white/52 leading-relaxed">
-              {playbackDiagnostics.isIos
-                ? 'On iPhone, single-track lock-screen playback works best via direct audio; track switches while locked are best-effort in iOS Safari. Spotify Connect plays reliably when locked.'
-                : 'Android Chrome supports background audio and lock-screen controls. Keep SyncTwo installed to your home screen for best reliability.'}
-            </p>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.9 }}
+                onClick={() => onDelayTrimChange(Math.min(500, delayTrimMs + 5))}
+                aria-label="Increase earphone trim by 5 milliseconds"
+                className="surface-subtle flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white"
+              >
+                <Plus className="h-4 w-4" strokeWidth={1.6} />
+              </motion.button>
+            </div>
           </div>
+        </StaggerItem>
+
+        {playbackDiagnostics && (
+          <StaggerItem index={2}>
+            <div className="surface-flat space-y-4 rounded-[20px] p-5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="type-label flex items-center gap-2">
+                  <Radio className="h-4 w-4" strokeWidth={1.6} style={{ color: 'var(--accent)' }} />
+                  <span>Background playback</span>
+                </span>
+                <span
+                  className="text-[13px] font-medium"
+                  style={{
+                    color:
+                      playbackDiagnostics.sourceMode === 'spotify'
+                        ? '#34d399'
+                        : 'var(--accent)',
+                  }}
+                >
+                  {playbackDiagnostics.lockScreenReliability}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-[13px]">
+                <div className="surface-subtle rounded-[12px] p-3">
+                  <div className="text-white/50">App mode</div>
+                  <div className="mt-0.5 font-medium text-white">
+                    {playbackDiagnostics.isStandalonePwa ? 'Installed PWA' : 'Browser tab'}
+                  </div>
+                </div>
+                <div className="surface-subtle rounded-[12px] p-3">
+                  <div className="text-white/50">Lock controls</div>
+                  <div className="mt-0.5 font-medium text-white">
+                    {playbackDiagnostics.mediaSessionSupported ? 'Media Session on' : 'Unsupported'}
+                  </div>
+                </div>
+                <div className="surface-subtle rounded-[12px] p-3">
+                  <div className="text-white/50">Audio graph</div>
+                  <div className="mt-0.5 font-medium text-white">
+                    {playbackDiagnostics.visualEffectsFull ? 'Full (opt-in)' : 'iOS-safe direct'}
+                  </div>
+                </div>
+                <div className="surface-subtle rounded-[12px] p-3">
+                  <div className="text-white/50">Wake lock</div>
+                  <div className="mt-0.5 font-medium text-white">
+                    {playbackDiagnostics.wakeLockActive
+                      ? 'Screen awake'
+                      : playbackDiagnostics.keepScreenOn
+                      ? 'Ready'
+                      : 'Off'}
+                  </div>
+                </div>
+              </div>
+
+              <p className="text-[13px] leading-relaxed text-white/62">
+                {playbackDiagnostics.isIos
+                  ? 'On iPhone, single-track lock-screen playback works best via direct audio; track switches while locked are best-effort in iOS Safari. Spotify Connect plays reliably when locked.'
+                  : 'Android Chrome supports background audio and lock-screen controls. Keep SyncTwo installed to your home screen for best reliability.'}
+              </p>
+            </div>
+          </StaggerItem>
         )}
-      </div>
+      </StaggerList>
 
-      {/* Right Column: Listeners + Host Takeover + One-Time Invite Link */}
-      <div className="space-y-5">
-        <div className="liquid-glass-inner p-5 rounded-[24px] space-y-4">
-          <div className="flex items-center justify-between">
-            <span className="type-micro">Listeners</span>
-            <button
-              type="button"
-              onClick={onOpenNames}
-              className="text-[12px] font-medium text-white/64 hover:text-white/94 cursor-pointer transition-colors"
-            >
-              Edit names
-            </button>
-          </div>
+      {/* Right column */}
+      <StaggerList className="space-y-6">
+        <StaggerItem index={3}>
+          <div className="surface-flat space-y-4 rounded-[20px] p-5">
+            <div className="flex items-center justify-between">
+              <span className="type-label">Listeners</span>
+              <button
+                type="button"
+                onClick={onOpenNames}
+                className="min-h-[44px] cursor-pointer px-1 text-[13px] font-medium text-white/62 transition-colors hover:text-white"
+              >
+                Edit names
+              </button>
+            </div>
 
-          <div className="space-y-4">
+          <div className="divide-y divide-white/8">
             {(
               [
                 { id: 'SAKSHAM' as UserIdentity, name: sakshamName, device: 'Android', fallbackBat: 100 },
@@ -299,43 +308,44 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
               const online = Boolean(partners[person.id]);
               const isDJ = sessionState.controller === person.id;
               return (
-                <div key={person.id} className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                <div key={person.id} className="flex items-center justify-between gap-3 py-3 first:pt-1 last:pb-1">
+                  <div className="flex min-w-0 items-center gap-3">
                     <span
-                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${online ? '' : 'opacity-30'}`}
+                      className={`h-2.5 w-2.5 shrink-0 rounded-full ${online ? '' : 'opacity-30'}`}
                       style={{
                         backgroundColor:
-                          person.id === partnerIdentity && online ? 'var(--accent)' : 'rgba(255,255,255,0.88)',
-                        boxShadow: online ? '0 0 10px var(--glow)' : 'none',
+                          person.id === partnerIdentity && online
+                            ? 'var(--accent)'
+                            : 'rgba(255,255,255,0.88)',
                       }}
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-[14px] font-medium text-white/94 truncate">
+                        <span className="truncate text-[15px] font-medium text-white">
                           {person.name}
                         </span>
                         {myIdentity === person.id && (
-                          <span className="text-[11px] text-white/48">You</span>
+                          <span className="text-[13px] text-white/50">You</span>
                         )}
                         {isDJ && (
-                          <span className="text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
+                          <span className="text-[13px] font-medium" style={{ color: 'var(--accent)' }}>
                             Host
                           </span>
                         )}
                       </div>
-                      <div className="text-[12px] text-white/50 mt-0.5">
+                      <div className="mt-0.5 text-[13px] text-white/50">
                         {person.device} ·{' '}
                         {online ? 'Here now' : formatTimeAgoCompact(lastActive?.[person.id], false)}
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex shrink-0 items-center gap-3">
                     {!isDJ && (
                       <button
                         type="button"
                         onClick={() => onSelectChoice(person.id)}
-                        className="text-[11px] font-medium text-white/58 hover:text-white/92 cursor-pointer"
+                        className="min-h-[44px] cursor-pointer px-1 text-[13px] font-medium text-white/62 hover:text-white"
                       >
                         Vote host
                       </button>
@@ -351,15 +361,15 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
             <button
               type="button"
               onClick={onTakeoverHost}
-              className="liquid-glass-inner glass-press w-full py-2.5 px-4 min-h-[42px] rounded-full text-[12px] font-medium text-white/92 flex items-center justify-center gap-2 cursor-pointer"
+              className="surface-subtle glass-press flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-white"
             >
-              <Crown className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+              <Crown className="h-4 w-4" strokeWidth={1.6} style={{ color: 'var(--accent)' }} />
               <span>Take over as host ({partnerName} offline &gt;30s)</span>
             </button>
           )}
 
           {showBatteryPicker && (
-            <div className="pt-2 flex items-center gap-1.5">
+            <div className="flex items-center gap-2 pt-2">
               {[25, 50, 75, 100].map((lvl) => (
                 <button
                   key={lvl}
@@ -368,12 +378,10 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
                     onUpdateMyBattery({ level: lvl, charging: myBattery?.charging || false });
                     setShowBatteryPicker(false);
                   }}
-                  className="liquid-glass-inner glass-press flex-1 py-2 rounded-full text-[12px] tabular-nums cursor-pointer"
+                  className="surface-subtle glass-press min-h-[44px] flex-1 cursor-pointer rounded-full py-2 text-[13px] tabular-nums"
                   style={{
-                    background:
-                      myBattery?.level === lvl
-                        ? 'color-mix(in srgb, var(--accent-soft) 72%, rgba(255,255,255,0.12))'
-                        : undefined,
+                    backgroundColor: myBattery?.level === lvl ? 'var(--accent-soft)' : undefined,
+                    borderColor: myBattery?.level === lvl ? 'var(--accent-border)' : undefined,
                     color: 'var(--text-primary)',
                   }}
                 >
@@ -383,33 +391,37 @@ export const TogetherStatusView: React.FC<TogetherStatusViewProps> = ({
             </div>
           )}
         </div>
+        </StaggerItem>
 
-        <div className="space-y-2">
-          <button
-            type="button"
-            onClick={handleCopyInviteLink}
-            className="liquid-glass-inner glass-press w-full py-4 px-5 min-h-[52px] rounded-full flex items-center justify-between text-[13px] font-medium text-white/90 cursor-pointer"
-          >
-            <span className="flex items-center gap-2.5">
-              {copiedLink ? (
-                <Check className="w-4 h-4 stroke-[2]" style={{ color: 'var(--accent)' }} />
-              ) : (
-                <LinkIcon className="w-4 h-4 stroke-[1.75] text-white/64" />
-              )}
-              <span>
-                {copiedLink
-                  ? 'One-time invite link copied'
-                  : `Copy 24h invite link for ${partnerName}`}
+        <StaggerItem index={4}>
+          <div className="space-y-2">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.985 }}
+              onClick={handleCopyInviteLink}
+              className="surface-flat flex min-h-[54px] w-full cursor-pointer items-center justify-between gap-3 rounded-full px-5 py-3.5 text-[15px] font-medium text-white hover:border-white/14"
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                {copiedLink ? (
+                  <Check className="h-4 w-4 shrink-0" strokeWidth={1.8} style={{ color: 'var(--accent)' }} />
+                ) : (
+                  <LinkIcon className="h-4 w-4 shrink-0 text-white/62" strokeWidth={1.6} />
+                )}
+                <span className="truncate">
+                  {copiedLink
+                    ? 'One-time invite link copied'
+                    : `Copy 24h invite link for ${partnerName}`}
+                </span>
               </span>
-            </span>
-            <span className="text-[11px] text-white/44 flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              Single-use
-            </span>
-          </button>
-          {inviteError && <p className="text-[12px] text-rose-300 px-2">{inviteError}</p>}
-        </div>
-      </div>
+              <span className="flex shrink-0 items-center gap-1 text-[13px] text-white/50">
+                <ShieldCheck className="h-4 w-4" strokeWidth={1.6} />
+                Single-use
+              </span>
+            </motion.button>
+            {inviteError && <p className="px-2 text-[13px] text-rose-300">{inviteError}</p>}
+          </div>
+        </StaggerItem>
+      </StaggerList>
     </div>
   );
 

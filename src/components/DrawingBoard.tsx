@@ -4,6 +4,7 @@
  */
 
 import React, { useRef, useState, useEffect, useCallback } from 'react';
+import { motion } from 'motion/react';
 import { UserIdentity } from '../lib/session-state.js';
 import {
   DrawingStroke,
@@ -13,8 +14,7 @@ import {
   DRAWING_PALETTE,
   STROKE_WIDTHS,
 } from '../lib/drawing-types.js';
-import { Undo2, Trash2, Play, Pause } from 'lucide-react';
-import { ArtworkIllustration } from './ArtworkIllustration.js';
+import { Undo2, Trash2 } from 'lucide-react';
 
 interface MiniPlayerInfo {
   track: { title: string; artist: string; albumArtUrl?: string };
@@ -404,17 +404,14 @@ export const DrawingBoard: React.FC<DrawingBoardProps> = ({
   };
 
   return (
-    <div className="w-full flex-1 min-h-0 flex flex-col items-center justify-between gap-3.5 select-none">
-      {/* Full-Height Etched Liquid Glass Drawing Slate */}
+    <div className="flex w-full flex-1 min-h-0 select-none flex-col items-center justify-between gap-4">
+      {/* Drawing Slate */}
       <div
         ref={containerRef}
-        className="relative w-full flex-1 min-h-[240px] rounded-[24px] overflow-hidden touch-none select-none"
+        className="relative w-full flex-1 min-h-[240px] touch-none select-none overflow-hidden rounded-[20px] border border-white/10 bg-[#111114]"
         style={{
-          backgroundColor: 'rgba(6, 6, 10, 0.56)',
-          boxShadow:
-            'inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(255, 255, 255, 0.08)',
           backgroundImage:
-            'radial-gradient(circle, rgba(255, 255, 255, 0.10) 1.15px, transparent 1.15px)',
+            'radial-gradient(circle, rgba(255, 255, 255, 0.08) 1px, transparent 1px)',
           backgroundSize: '24px 24px',
         }}
       >
@@ -424,14 +421,13 @@ export const DrawingBoard: React.FC<DrawingBoardProps> = ({
           onPointerMove={handlePointerMove}
           onPointerUp={finishDrawing}
           onPointerCancel={finishDrawing}
-          className="absolute inset-0 w-full h-full cursor-crosshair touch-none select-none"
+          className="absolute inset-0 h-full w-full cursor-crosshair touch-none select-none"
           style={{ touchAction: 'none' }}
         />
 
-        {/* Quiet live partner connection whisper in top-left corner when empty */}
         {strokes.length === 0 && !isDrawing && !partnerActiveStroke && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6 text-center">
-            <p className="text-[13px] font-medium text-white/36">
+            <p className="text-[13px] font-medium text-white/38">
               {partnerConnected
                 ? `Draw anywhere — ${resolvedPartnerName} sees every stroke live`
                 : `Sketch something for ${resolvedPartnerName}`}
@@ -439,10 +435,9 @@ export const DrawingBoard: React.FC<DrawingBoardProps> = ({
           </div>
         )}
 
-        {/* Partner Live Floating Cursor */}
         {partnerCursor && partnerCursor.x >= 0 && partnerCursor.y >= 0 && (
           <div
-            className="absolute pointer-events-none z-30 transition-transform duration-75 ease-out flex items-center gap-1.5"
+            className="pointer-events-none absolute z-30 flex items-center gap-1.5 transition-transform duration-75 ease-out"
             style={{
               left: `${partnerCursor.x * 100}%`,
               top: `${partnerCursor.y * 100}%`,
@@ -450,77 +445,76 @@ export const DrawingBoard: React.FC<DrawingBoardProps> = ({
             }}
           >
             <div
-              className="w-3 h-3 rounded-full border border-white/85"
+              className="h-3 w-3 rounded-full border border-white/90"
               style={{
                 backgroundColor: partnerCursor.color || 'var(--accent)',
-                boxShadow: '0 0 10px var(--glow)',
               }}
             />
-            <span className="liquid-glass-inner px-2.5 py-0.5 rounded-full text-[10px] font-medium text-white/92">
+            <span className="surface-elevated rounded-full px-2.5 py-0.5 text-[13px] font-medium text-white">
               {resolvedPartnerName}
             </span>
           </div>
         )}
       </div>
 
-      {/* Apple PencilKit-Inspired Liquid Glass Tool Capsule */}
-      <div className="liquid-glass-inner w-full max-w-[520px] px-3.5 py-2 rounded-full flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 sm:gap-2.5 overflow-x-auto py-0.5 px-0.5">
+      {/* Tool Bar */}
+      <div className="surface-flat flex w-full max-w-[540px] shrink-0 items-center justify-between gap-2 rounded-full px-3 py-1.5">
+        <div className="no-scrollbar flex min-w-0 flex-1 snap-x items-center gap-2 overflow-x-auto px-1 py-1 sm:gap-2.5">
           {DRAWING_PALETTE.map((swatch) => {
             const isSelected = selectedColor === swatch.color;
             return (
-              <button
+              <motion.button
                 key={swatch.id}
                 type="button"
+                whileTap={{ scale: 0.85 }}
                 onClick={() => setSelectedColor(swatch.color)}
                 aria-label={`Select ${swatch.label} color`}
-                className={`w-7 h-7 rounded-full shrink-0 transition-transform active:scale-90 cursor-pointer ${
+                className={`h-7 w-7 shrink-0 snap-center cursor-pointer rounded-full transition-transform ${
                   isSelected
-                    ? 'scale-110 ring-2 ring-white/90 ring-offset-2 ring-offset-[#0a0a0e]'
+                    ? 'scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#111114]'
                     : 'opacity-80 hover:opacity-100'
                 }`}
                 style={{
                   backgroundColor: swatch.color,
-                  boxShadow: isSelected
-                    ? '0 4px 12px rgba(0,0,0,0.45), inset 0 1px 1px rgba(255,255,255,0.45)'
-                    : 'inset 0 1px 1px rgba(255,255,255,0.3)',
                 }}
               />
             );
           })}
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <button
+        <div className="flex shrink-0 items-center gap-1">
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.88 }}
             onClick={handleCycleStrokeWidth}
             aria-label={`Brush size: ${STROKE_WIDTHS[selectedWidthIndex].label}`}
-            className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full hover:bg-white/[0.10] flex items-center justify-center cursor-pointer glass-press"
+            className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full hover:bg-white/8"
           >
             <span
-              className="rounded-full bg-white/92 block"
+              className="block rounded-full bg-white transition-all duration-150"
               style={{
                 width: `${Math.max(4, currentWidth)}px`,
                 height: `${Math.max(4, currentWidth)}px`,
               }}
             />
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.88 }}
             onClick={onUndo}
             aria-label="Undo last stroke"
-            className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full hover:bg-white/[0.10] text-white/75 hover:text-white/95 flex items-center justify-center cursor-pointer glass-press"
+            className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white/75 hover:bg-white/8 hover:text-white"
           >
-            <Undo2 className="w-4 h-4 stroke-[1.75]" />
-          </button>
+            <Undo2 className="h-4 w-4" strokeWidth={1.6} />
+          </motion.button>
 
           {confirmClear ? (
             <div className="flex items-center gap-1 pl-1">
               <button
                 type="button"
                 onClick={() => setConfirmClear(false)}
-                className="px-2.5 py-1.5 min-h-[36px] rounded-full text-[11px] font-medium text-white/75 hover:bg-white/[0.10] cursor-pointer"
+                className="min-h-[44px] cursor-pointer whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium text-white/75 hover:bg-white/8"
               >
                 Cancel
               </button>
@@ -530,20 +524,21 @@ export const DrawingBoard: React.FC<DrawingBoardProps> = ({
                   onClear();
                   setConfirmClear(false);
                 }}
-                className="px-2.5 py-1.5 min-h-[36px] rounded-full text-[11px] font-medium bg-rose-500/80 text-white hover:bg-rose-500 cursor-pointer"
+                className="min-h-[44px] cursor-pointer whitespace-nowrap rounded-full bg-rose-500 px-3 py-1.5 text-[13px] font-medium text-white"
               >
                 Clear
               </button>
             </div>
           ) : (
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.88 }}
               onClick={() => setConfirmClear(true)}
               aria-label="Clear canvas"
-              className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full hover:bg-white/[0.10] text-white/64 hover:text-white/95 flex items-center justify-center cursor-pointer glass-press"
+              className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white/62 hover:bg-white/8 hover:text-white"
             >
-              <Trash2 className="w-4 h-4 stroke-[1.75]" />
-            </button>
+              <Trash2 className="h-4 w-4" strokeWidth={1.6} />
+            </motion.button>
           )}
         </div>
       </div>

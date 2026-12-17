@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUp, Music, Trash2, Feather } from 'lucide-react';
 import type { UserIdentity, TrackMetadata } from '../lib/session-state.js';
 import {
@@ -15,6 +16,7 @@ import {
 } from '../lib/shared-notes.js';
 import { LiquidGlassSheet } from './ui/LiquidGlassSheet.js';
 import { LiquidGlassPage } from './ui/LiquidGlassPage.js';
+import { RollingNumber } from './ui/MotionPrimitives.js';
 
 interface SharedNotesDrawerProps {
   isOpen: boolean;
@@ -29,12 +31,6 @@ interface SharedNotesDrawerProps {
   variant?: 'page' | 'sheet' | 'panel';
 }
 
-/**
- * Ephemeral session Shared Notes page / surface:
- * - Renders as a full dedicated Apple Liquid Glass page when variant="page"
- * - Crisp specular inner glass bubbles & floating composer capsule
- * - Zero changes to note persistence or sync logic
- */
 export const SharedNotesDrawer: React.FC<SharedNotesDrawerProps> = ({
   isOpen,
   onClose,
@@ -107,17 +103,17 @@ export const SharedNotesDrawer: React.FC<SharedNotesDrawerProps> = ({
 
   const subtitle =
     notes.length === 0
-      ? 'This session only'
-      : `This session only · ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}`;
+      ? 'Shared in this room'
+      : `${notes.length} ${notes.length === 1 ? 'note' : 'notes'} in this room`;
 
   const headerActions =
     notes.length > 0 ? (
       confirmClear ? (
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setConfirmClear(false)}
-            className="liquid-glass-inner glass-press min-h-[38px] px-3 rounded-full text-[12px] font-medium text-white/70 hover:text-white cursor-pointer whitespace-nowrap"
+            className="surface-flat glass-press min-h-[44px] cursor-pointer whitespace-nowrap rounded-full px-3.5 text-[13px] font-medium text-white/75 hover:text-white"
           >
             Cancel
           </button>
@@ -127,7 +123,7 @@ export const SharedNotesDrawer: React.FC<SharedNotesDrawerProps> = ({
               setConfirmClear(false);
               onClearNotes();
             }}
-            className="glass-press min-h-[38px] px-3.5 rounded-full bg-rose-500/30 text-[12px] font-medium text-rose-100 cursor-pointer whitespace-nowrap"
+            className="glass-press min-h-[44px] cursor-pointer whitespace-nowrap rounded-full bg-rose-500/80 px-3.5 text-[13px] font-medium text-white"
           >
             Clear all
           </button>
@@ -136,7 +132,7 @@ export const SharedNotesDrawer: React.FC<SharedNotesDrawerProps> = ({
         <button
           type="button"
           onClick={() => setConfirmClear(true)}
-          className="liquid-glass-inner glass-press min-h-[38px] px-3.5 rounded-full text-[12px] font-medium text-white/70 hover:text-white/95 transition-colors cursor-pointer whitespace-nowrap"
+          className="surface-flat glass-press min-h-[44px] cursor-pointer whitespace-nowrap rounded-full px-3.5 text-[13px] font-medium text-white/70 hover:text-white"
         >
           Clear
         </button>
@@ -145,22 +141,21 @@ export const SharedNotesDrawer: React.FC<SharedNotesDrawerProps> = ({
 
   const footer = (
     <form onSubmit={handleSubmit} className="space-y-3">
-      {/* Song Dedication Toggle & Word Counter */}
       <div className="flex items-center justify-between gap-3">
         <button
           type="button"
           aria-pressed={dedicateToSong}
           onClick={() => setDedicateToSong((prev) => !prev)}
-          className="liquid-glass-inner glass-press min-h-[38px] max-w-full px-3.5 py-1.5 rounded-full text-[12px] font-medium flex items-center gap-2 transition-colors cursor-pointer"
+          className="surface-flat glass-press flex min-h-[44px] max-w-full cursor-pointer items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-colors"
           style={{
-            background: dedicateToSong
-              ? 'linear-gradient(145deg, color-mix(in srgb, var(--accent-soft) 90%, rgba(255,255,255,0.14)) 0%, color-mix(in srgb, var(--accent-soft) 45%, rgba(255,255,255,0.04)) 100%)'
-              : undefined,
+            backgroundColor: dedicateToSong ? 'var(--accent-soft)' : undefined,
+            borderColor: dedicateToSong ? 'var(--accent-border)' : undefined,
             color: dedicateToSong ? 'var(--text-primary)' : 'var(--text-secondary)',
           }}
         >
           <Music
-            className="w-3.5 h-3.5 stroke-[1.75] shrink-0"
+            className="h-4 w-4 shrink-0"
+            strokeWidth={1.6}
             style={{ color: dedicateToSong ? 'var(--accent)' : undefined }}
           />
           <span className="truncate">
@@ -171,7 +166,7 @@ export const SharedNotesDrawer: React.FC<SharedNotesDrawerProps> = ({
         </button>
 
         <span
-          className="text-[11px] font-medium tabular-nums whitespace-nowrap shrink-0"
+          className="shrink-0 whitespace-nowrap text-[13px] font-medium tabular-nums"
           style={{
             color:
               isOverWordLimit || isOverCharLimit
@@ -181,11 +176,10 @@ export const SharedNotesDrawer: React.FC<SharedNotesDrawerProps> = ({
                 : 'var(--text-muted)',
           }}
         >
-          {wordCount}/{MAX_NOTE_WORDS}
+          <RollingNumber value={wordCount} />/{MAX_NOTE_WORDS}
         </span>
       </div>
 
-      {/* Liquid Glass Message Composer */}
       <div className="flex items-end gap-2.5">
         <textarea
           ref={textareaRef}
@@ -193,33 +187,27 @@ export const SharedNotesDrawer: React.FC<SharedNotesDrawerProps> = ({
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={handleKeyDown}
           rows={1}
-          placeholder={`Write something for ${partnerName}...`}
+          placeholder={`Write something for ${partnerName}…`}
           aria-label="Write a shared session note"
-          className="liquid-glass-inner thin-scroll flex-1 min-h-[44px] max-h-[108px] resize-none rounded-[22px] px-4 py-2.5 text-[14px] text-white/94 placeholder:text-white/40 leading-[1.45] transition-colors"
+          className="scrollbar-subtle min-h-[44px] max-h-[108px] flex-1 resize-none rounded-[20px] border border-white/10 bg-[#111114] px-4 py-2.5 text-base leading-[1.45] text-white placeholder:text-white/38 focus:border-white/25"
         />
-        <button
+        <motion.button
           type="submit"
+          whileTap={canSend ? { scale: 0.9 } : undefined}
           disabled={!canSend}
           aria-label="Send note"
-          className={`w-11 h-11 min-w-[44px] min-h-[44px] shrink-0 rounded-full flex items-center justify-center transition-[transform,opacity] duration-150 ${
-            canSend ? 'glass-press cursor-pointer' : 'opacity-30 cursor-not-allowed'
+          className={`flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-opacity duration-150 ${
+            canSend
+              ? 'glass-press cursor-pointer bg-white text-[#09090B]'
+              : 'cursor-not-allowed bg-white/8 text-white/38'
           }`}
-          style={{
-            background: canSend
-              ? 'linear-gradient(145deg, color-mix(in srgb, var(--accent) 95%, #ffffff) 0%, var(--accent) 100%)'
-              : 'rgba(255, 255, 255, 0.08)',
-            color: canSend ? 'var(--accent-ink)' : 'rgba(255, 255, 255, 0.6)',
-            boxShadow: canSend
-              ? '0 6px 18px -4px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.45)'
-              : 'inset 0 1px 0 rgba(255, 255, 255, 0.16)',
-          }}
         >
-          <ArrowUp className="w-[18px] h-[18px] stroke-[2]" />
-        </button>
+          <ArrowUp className="h-5 w-5" strokeWidth={1.8} />
+        </motion.button>
       </div>
 
       {(isOverWordLimit || isOverCharLimit) && (
-        <p role="alert" className="text-[12px] text-rose-300/90 px-1">
+        <p role="alert" className="px-1 text-[13px] text-rose-300">
           {isOverWordLimit
             ? `Limit is ${MAX_NOTE_WORDS} words.`
             : `Limit is ${MAX_NOTE_CHARS} characters.`}
@@ -230,74 +218,79 @@ export const SharedNotesDrawer: React.FC<SharedNotesDrawerProps> = ({
 
   const body =
     notes.length === 0 ? (
-      <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center gap-3.5 px-4">
-        <div className="liquid-glass-inner w-12 h-12 rounded-full flex items-center justify-center text-white/55">
-          <Feather className="w-5 h-5 stroke-[1.5]" aria-hidden="true" />
+      <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-3.5 px-4 text-center">
+        <div className="surface-flat flex h-12 w-12 items-center justify-center rounded-full text-white/50">
+          <Feather className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
         </div>
-        <p className="text-[14px] font-medium text-white/68 max-w-[28ch]">
+        <p className="max-w-[28ch] text-[15px] text-white/62">
           Leave a quiet note for {partnerName} while this plays.
         </p>
       </div>
     ) : (
-      <div className="space-y-5 py-2">
-        {notes.map((note) => {
-          const isMine = note.author === myIdentity;
-          const authorLabel = isMine
-            ? 'You'
-            : listenerNames[note.author] || (note.author === 'HER' ? 'Her' : 'Him');
+      <div className="space-y-6 py-2">
+        <AnimatePresence initial={false}>
+          {notes.map((note) => {
+            const isMine = note.author === myIdentity;
+            const authorLabel = isMine
+              ? 'You'
+              : listenerNames[note.author] || (note.author === 'HER' ? 'Her' : 'Him');
 
-          return (
-            <article
-              key={note.id}
-              className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
-            >
-              <div
-                className={`flex items-center gap-2 text-[11px] text-white/48 mb-1.5 px-1 ${
-                  isMine ? 'flex-row-reverse' : 'flex-row'
-                }`}
+            return (
+              <motion.article
+                key={note.id}
+                layout="position"
+                initial={{ opacity: 0, y: 10, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+                className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
               >
-                <span className="text-white/68">{authorLabel}</span>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums">{formatNoteTime(note.createdAt, nowTick)}</span>
-                {isMine && (
-                  <button
-                    type="button"
-                    onClick={() => onDeleteNote(note.id)}
-                    aria-label="Delete note"
-                    className="w-7 h-7 -my-1.5 rounded-full flex items-center justify-center text-white/40 hover:text-white/88 transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5 stroke-[1.75]" />
-                  </button>
-                )}
-              </div>
+                <div
+                  className={`mb-1.5 flex items-center gap-2 px-1 text-[13px] text-white/50 ${
+                    isMine ? 'flex-row-reverse' : 'flex-row'
+                  }`}
+                >
+                  <span className="text-white/75">{authorLabel}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">{formatNoteTime(note.createdAt, nowTick)}</span>
+                  {isMine && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteNote(note.id)}
+                      aria-label="Delete note"
+                      className="-my-1 flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white/40 transition-colors hover:text-white"
+                    >
+                      <Trash2 className="h-4 w-4" strokeWidth={1.6} />
+                    </button>
+                  )}
+                </div>
 
-              <div
-                className={`liquid-glass-inner max-w-[88%] sm:max-w-[78%] rounded-[22px] px-4 py-3 text-[14px] leading-[1.55] break-words whitespace-pre-wrap ${
-                  isMine ? 'rounded-br-[7px]' : 'rounded-bl-[7px]'
-                }`}
-                style={{
-                  background: isMine
-                    ? 'linear-gradient(145deg, color-mix(in srgb, var(--accent-soft) 72%, rgba(255, 255, 255, 0.14)) 0%, color-mix(in srgb, var(--accent-soft) 36%, rgba(255, 255, 255, 0.05)) 100%)'
-                    : undefined,
-                  color: 'var(--text-primary)',
-                }}
-              >
-                {note.dedicatedTrack && (
-                  <div
-                    className="flex items-center gap-1.5 text-[11px] font-medium mb-1.5"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    <Music className="w-3 h-3 stroke-[1.75] shrink-0" aria-hidden="true" />
-                    <span className="truncate">
-                      {note.dedicatedTrack.title} · {note.dedicatedTrack.artist}
-                    </span>
-                  </div>
-                )}
-                <p className="text-left">{note.text}</p>
-              </div>
-            </article>
-          );
-        })}
+                <div
+                  className={`surface-flat max-w-[88%] break-words whitespace-pre-wrap rounded-[20px] px-4 py-3 text-[15px] leading-[1.55] text-white sm:max-w-[78%] ${
+                    !isMine ? 'animate-change-flash' : ''
+                  }`}
+                  style={{
+                    backgroundColor: isMine ? 'var(--accent-soft)' : undefined,
+                    borderColor: isMine ? 'var(--accent-border)' : undefined,
+                  }}
+                >
+                  {note.dedicatedTrack && (
+                    <div
+                      className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      <Music className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+                      <span className="truncate">
+                        {note.dedicatedTrack.title} · {note.dedicatedTrack.artist}
+                      </span>
+                    </div>
+                  )}
+                  <p className="text-left">{note.text}</p>
+                </div>
+              </motion.article>
+            );
+          })}
+        </AnimatePresence>
         <div ref={listEndRef} />
       </div>
     );
@@ -306,7 +299,7 @@ export const SharedNotesDrawer: React.FC<SharedNotesDrawerProps> = ({
     if (!isOpen) return null;
     return (
       <LiquidGlassPage
-        title="Shared Notes"
+        title="Notes"
         subtitle={subtitle}
         headerActions={headerActions}
         footer={footer}
@@ -320,7 +313,7 @@ export const SharedNotesDrawer: React.FC<SharedNotesDrawerProps> = ({
     <LiquidGlassSheet
       isOpen={isOpen}
       onClose={onClose}
-      title="Shared Notes"
+      title="Notes"
       subtitle={subtitle}
       variant={variant}
       headerActions={headerActions}

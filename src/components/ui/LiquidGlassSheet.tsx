@@ -4,6 +4,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { X } from 'lucide-react';
 
 interface LiquidGlassSheetProps {
@@ -13,20 +14,14 @@ interface LiquidGlassSheetProps {
   subtitle?: string;
   headerActions?: React.ReactNode;
   footer?: React.ReactNode;
-  /**
-   * 'sheet' = mobile tall glass bottom sheet with drag-to-dismiss handle (32px top radius)
-   * 'panel' = desktop (>1024px) embedded right-column glass panel
-   */
   variant?: 'sheet' | 'panel';
   children: React.ReactNode;
 }
 
 /**
- * Unified Dark Liquid Glass sheet / desktop panel container:
- * - Heavy, damped spring entrance
- * - 32px top border radius on mobile bottom sheet
- * - Real 1:1 pointer drag-to-dismiss gesture on the top grab handle
- * - Zero harsh borders or nested boxes inside — content separates via spacing & opacity
+ * Blurred modal sheet (one of the 3 permitted blurred surfaces) with 20px radius,
+ * origin-aware entrance from the bottom, 1:1 pointer drag with upward rubber-banding
+ * and velocity fling dismissal, plus generous 24px internal breathing room.
  */
 export const LiquidGlassSheet: React.FC<LiquidGlassSheetProps> = ({
   isOpen,
@@ -38,6 +33,7 @@ export const LiquidGlassSheet: React.FC<LiquidGlassSheetProps> = ({
   variant = 'sheet',
   children,
 }) => {
+  const prefersReduced = useReducedMotion();
   const [dragY, setDragY] = useState<number>(0);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const dragStartYRef = useRef<number>(0);
@@ -61,7 +57,9 @@ export const LiquidGlassSheet: React.FC<LiquidGlassSheetProps> = ({
 
   const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
     if (variant !== 'sheet') return;
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {}
     dragStartYRef.current = e.clientY;
     dragStartTimeRef.current = Date.now();
     setIsDragging(true);
@@ -69,8 +67,10 @@ export const LiquidGlassSheet: React.FC<LiquidGlassSheetProps> = ({
 
   const handleDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isDragging) return;
-    const delta = Math.max(0, e.clientY - dragStartYRef.current);
-    setDragY(delta);
+    const dy = e.clientY - dragStartYRef.current;
+    // Downward pull follows 1:1; upward pull applies natural 0.25x rubber-band resistance
+    const nextDragY = dy >= 0 ? dy : -Math.min(26, Math.abs(dy) * 0.25);
+    setDragY(nextDragY);
   };
 
   const handleDragEnd = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -79,10 +79,10 @@ export const LiquidGlassSheet: React.FC<LiquidGlassSheetProps> = ({
       e.currentTarget.releasePointerCapture?.(e.pointerId);
     } catch {}
     const elapsed = Math.max(1, Date.now() - dragStartTimeRef.current);
-    const velocity = dragY / elapsed; // px per ms
+    const velocity = Math.max(0, dragY) / elapsed;
     setIsDragging(false);
 
-    if (dragY > 96 || (dragY > 36 && velocity > 0.45)) {
+    if (dragY > 88 || (dragY > 30 && velocity > 0.42)) {
       setDragY(0);
       onClose();
     } else {
@@ -90,105 +90,104 @@ export const LiquidGlassSheet: React.FC<LiquidGlassSheetProps> = ({
     }
   };
 
-  if (!isOpen) return null;
-
   if (variant === 'panel') {
+    if (!isOpen) return null;
     return (
-      <section
+      <motion.section
         aria-label={title}
-        className="liquid-glass-sheet w-full h-full max-h-[calc(100dvh-64px)] rounded-[32px] flex flex-col overflow-hidden enter-quiet"
+        initial={prefersReduced ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 400, damping: 34 }}
+        className="lg-sheet flex h-full max-h-[calc(100dvh-64px)] w-full flex-col overflow-hidden rounded-[20px]"
       >
-        <div className="px-7 pt-6 pb-4 flex items-start justify-between gap-4 shrink-0">
+        <div className="flex shrink-0 items-start justify-between gap-4 px-6 pb-4 pt-6">
           <div className="min-w-0">
             <h2 className="type-title truncate">{title}</h2>
-            {subtitle && (
-              <p className="type-caption mt-1 truncate">{subtitle}</p>
-            )}
+            {subtitle && <p className="type-caption mt-1 truncate">{subtitle}</p>}
           </div>
           {headerActions && (
-            <div className="flex items-center gap-2 shrink-0">{headerActions}</div>
+            <div className="flex shrink-0 items-center gap-2">{headerActions}</div>
           )}
         </div>
 
-        <div className="thin-scroll flex-1 overflow-y-auto px-7 pb-6">
+        <div className="scrollbar-subtle flex-1 overflow-y-auto px-6 pb-6">
           {children}
         </div>
 
-        {footer && (
-          <div className="px-7 pt-3 pb-6 shrink-0">{footer}</div>
-        )}
-      </section>
+        {footer && <div className="shrink-0 px-6 pb-6 pt-3">{footer}</div>}
+      </motion.section>
     );
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end items-center">
-      {/* Calm darkened scrim (no nested blur on backdrop scrim) */}
-      <div
-        aria-hidden="true"
-        onClick={onClose}
-        className="absolute inset-0 bg-black/68 transition-opacity duration-300 ease-out"
-        style={{
-          opacity: Math.max(0.15, 1 - dragY / 360),
-        }}
-      />
+    <AnimatePresence>
+      {isOpen && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-end">
+          <motion.div
+            aria-hidden="true"
+            onClick={onClose}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: Math.max(0.15, 1 - Math.max(0, dragY) / 360) }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="absolute inset-0 bg-black/70"
+          />
 
-      {/* Tall Glass Bottom Sheet: 32px top radius, heavy damped spring, drag-to-dismiss */}
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="liquid-glass-sheet relative z-10 w-full max-w-[460px] max-h-[82dvh] rounded-t-[32px] flex flex-col overflow-hidden pb-safe-sheet"
-        style={{
-          transform: `translate3d(0, ${dragY}px, 0)`,
-          transition: isDragging
-            ? 'none'
-            : 'transform 460ms cubic-bezier(0.22, 1.18, 0.36, 1)',
-        }}
-      >
-        {/* Drag-to-Dismiss Handle Zone */}
-        <div
-          onPointerDown={handleDragStart}
-          onPointerMove={handleDragMove}
-          onPointerUp={handleDragEnd}
-          onPointerCancel={handleDragEnd}
-          style={{ touchAction: 'none' }}
-          className="pt-3 pb-2 flex justify-center cursor-grab active:cursor-grabbing shrink-0 select-none"
-        >
-          <span className="w-10 h-1 rounded-full bg-white/22" aria-hidden="true" />
-        </div>
-
-        {/* Sheet Header */}
-        <div className="px-6 pt-1 pb-4 flex items-start justify-between gap-3 shrink-0">
-          <div className="min-w-0">
-            <h2 className="type-title truncate">{title}</h2>
-            {subtitle && (
-              <p className="type-caption mt-1 truncate">{subtitle}</p>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {headerActions}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={`Close ${title}`}
-              className="w-11 h-11 min-w-[44px] min-h-[44px] -mr-2 rounded-full flex items-center justify-center text-white/62 hover:text-white/92 transition-colors glass-press cursor-pointer"
+          <motion.section
+            role="dialog"
+            aria-modal="true"
+            aria-label={title}
+            initial={prefersReduced ? false : { y: 48, opacity: 0.4 }}
+            animate={{ y: dragY, opacity: 1 }}
+            exit={prefersReduced ? { opacity: 0 } : { y: 64, opacity: 0 }}
+            transition={
+              isDragging
+                ? { duration: 0 }
+                : { type: 'spring', stiffness: 410, damping: 35, mass: 0.78 }
+            }
+            className="lg-sheet relative z-10 flex max-h-[86dvh] w-full max-w-[480px] flex-col overflow-hidden rounded-t-[20px]"
+            style={{
+              paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
+            }}
+          >
+            <div
+              onPointerDown={handleDragStart}
+              onPointerMove={handleDragMove}
+              onPointerUp={handleDragEnd}
+              onPointerCancel={handleDragEnd}
+              style={{ touchAction: 'none' }}
+              className="flex shrink-0 cursor-grab select-none justify-center pb-2 pt-3.5 active:cursor-grabbing"
             >
-              <X className="w-[18px] h-[18px] stroke-[1.75]" />
-            </button>
-          </div>
-        </div>
+              <span className="h-1 w-10 rounded-full bg-white/24" aria-hidden="true" />
+            </div>
 
-        {/* Scrollable Content (Separated via Spacing & Opacity, Thin Scrollbar) */}
-        <div className="thin-scroll flex-1 overflow-y-auto px-6 pb-4">
-          {children}
-        </div>
+            <div className="flex shrink-0 items-start justify-between gap-3 px-6 pb-4 pt-1">
+              <div className="min-w-0">
+                <h2 className="type-title truncate">{title}</h2>
+                {subtitle && <p className="type-caption mt-1 truncate">{subtitle}</p>}
+              </div>
 
-        {footer && (
-          <div className="px-6 pt-3 pb-2 shrink-0">{footer}</div>
-        )}
-      </section>
-    </div>
+              <div className="flex shrink-0 items-center gap-1">
+                {headerActions}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label={`Close ${title}`}
+                  className="glass-press -mr-2 flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white/62 hover:text-white"
+                >
+                  <X className="h-5 w-5" strokeWidth={1.6} />
+                </button>
+              </div>
+            </div>
+
+            <div className="scrollbar-subtle flex-1 overflow-y-auto px-6 pb-5">
+              {children}
+            </div>
+
+            {footer && <div className="shrink-0 px-6 pb-2 pt-3">{footer}</div>}
+          </motion.section>
+        </div>
+      )}
+    </AnimatePresence>
   );
 };

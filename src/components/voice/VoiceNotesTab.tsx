@@ -9,6 +9,7 @@ import type { TrackMetadata, UserIdentity } from '../../lib/session-state.js';
 import type { RoomVoiceNoteItem } from '../../hooks/useRoomMediaData.js';
 import { VoiceNoteCreatorSheet } from './VoiceNoteCreatorSheet.js';
 import { formatDuration } from '../MusicBrowserModal.js';
+import { RollingNumber, SkeletonList, StaggerItem, StaggerList } from '../ui/MotionPrimitives.js';
 
 interface VoiceNotesTabProps {
   roomId?: string | null;
@@ -73,20 +74,19 @@ export const VoiceNotesTab: React.FC<VoiceNotesTabProps> = ({
   };
 
   return (
-    <div className="space-y-4">
-      {/* Header action + Storage bar */}
-      <div className="liquid-glass-inner p-4 rounded-[22px] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex-1 min-w-0 space-y-1.5">
-          <div className="flex items-center justify-between text-[12px]">
-            <span className="font-medium text-white/88">Room voice notes</span>
-            <span className="text-white/52 tabular-nums">
-              {formatMb(storageUsedBytes)} / {formatMb(storageLimitBytes)}
+    <div className="space-y-7">
+      <div className="surface-flat flex flex-col justify-between gap-4 rounded-[20px] p-5 sm:flex-row sm:items-center">
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="flex items-center justify-between text-[13px]">
+            <span className="font-medium text-white">Room voice notes</span>
+            <span className="tabular-nums text-white/50">
+              <RollingNumber value={formatMb(storageUsedBytes)} /> / {formatMb(storageLimitBytes)}
             </span>
           </div>
-          <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/8">
             <div
               className="h-full rounded-full transition-[width] duration-300"
-              style={{ width: `${usagePct}%`, background: 'var(--accent)' }}
+              style={{ width: `${usagePct}%`, backgroundColor: 'var(--accent)' }}
             />
           </div>
         </div>
@@ -94,109 +94,87 @@ export const VoiceNotesTab: React.FC<VoiceNotesTabProps> = ({
         <button
           type="button"
           onClick={() => setShowCreator(true)}
-          className="glass-press px-4 py-2.5 min-h-[44px] rounded-full text-[12px] font-medium flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
-          style={{
-            background:
-              'linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #ffffff) 0%, var(--accent) 100%)',
-            color: 'var(--accent-ink)',
-            boxShadow: '0 6px 18px -6px var(--glow)',
-          }}
+          className="glass-press flex min-h-[46px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-white px-5 py-2.5 text-[13px] font-medium text-[#09090B] hover:bg-white/92"
         >
-          <Plus className="w-4 h-4 stroke-[2]" />
+          <Plus className="h-4 w-4" strokeWidth={1.8} />
           <span>New voice note</span>
         </button>
       </div>
 
-      {/* List */}
       {loading && voiceNotes.length === 0 ? (
-        <div className="space-y-2" aria-hidden="true">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="flex items-center gap-3 p-3">
-              <div className="w-12 h-12 rounded-[14px] skeleton-bar shrink-0" />
-              <div className="flex-1 space-y-2">
-                <div className="h-3.5 w-1/2 skeleton-bar" />
-                <div className="h-3 w-1/3 skeleton-bar" />
-              </div>
-            </div>
-          ))}
-        </div>
+        <SkeletonList rows={3} />
       ) : voiceNotes.length === 0 ? (
-        <div className="py-12 flex flex-col items-center text-center gap-3">
-          <div className="liquid-glass-inner w-12 h-12 rounded-full flex items-center justify-center text-white/46">
-            <Mic className="w-5 h-5 stroke-[1.5]" />
+        <div className="flex flex-col items-center gap-3 py-14 text-center">
+          <div className="surface-flat flex h-12 w-12 items-center justify-center rounded-full text-white/50">
+            <Mic className="h-5 w-5" strokeWidth={1.6} />
           </div>
-          <div className="space-y-1">
-            <p className="text-[14px] font-medium text-white/84">No voice notes yet</p>
-            <p className="text-[12px] text-white/52 max-w-[270px]">
+          <div className="space-y-1.5">
+            <p className="text-[15px] font-medium text-white">No voice notes yet</p>
+            <p className="max-w-[280px] text-[13px] text-white/62">
               Record a song, guitar riff, or late-night message to listen together in sync.
             </p>
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-          {voiceNotes.map((vn) => {
+        <StaggerList className="snap-y snap-proximity divide-y divide-white/8">
+          {voiceNotes.map((vn, idx) => {
             const isCurrent = currentTrackId === vn.track.id || currentTrackId === vn.trackKey;
             const liked = isLikedByMe(vn.track);
             const isConfirming = confirmDeleteId === vn.id;
 
             return (
-              <div
+              <StaggerItem
                 key={vn.id}
-                className={`flex items-center justify-between gap-2 px-3 py-2.5 min-h-[64px] rounded-[20px] transition-all ${
-                  isCurrent ? 'liquid-glass-inner' : 'hover:bg-white/[0.045]'
+                index={idx}
+                className={`snap-start flex min-h-[72px] items-center justify-between gap-2 py-3 transition-colors ${
+                  isCurrent ? 'rounded-[12px] bg-white/[0.04] px-3' : ''
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => onPlayTrack(vn.track)}
-                  className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
                 >
-                  <div className="relative w-12 h-12 rounded-[14px] overflow-hidden shrink-0 ring-1 ring-white/15">
+                  <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[12px] border border-white/10">
                     {vn.albumArtUrl ? (
                       <img
                         src={vn.albumArtUrl}
                         alt={vn.title}
-                        className="w-full h-full object-cover"
+                        className="h-full w-full object-cover"
                         loading="lazy"
                       />
                     ) : (
-                      <div
-                        className="w-full h-full flex items-center justify-center text-[13px] font-semibold text-white/90"
-                        style={{
-                          background:
-                            'linear-gradient(145deg, color-mix(in srgb, var(--accent) 44%, #1a1d26) 0%, #0d0e13 100%)',
-                        }}
-                      >
+                      <div className="flex h-full w-full items-center justify-center bg-[#17171B] text-[13px] font-semibold text-white">
                         {getInitials(vn.title)}
                       </div>
                     )}
                     {isCurrent && (
-                      <div className="absolute inset-0 bg-black/52 flex items-center justify-center">
-                        <Volume2 className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/55">
+                        <Volume2 className="h-4 w-4" strokeWidth={1.6} style={{ color: 'var(--accent)' }} />
                       </div>
                     )}
                   </div>
 
                   <div className="min-w-0">
                     <div
-                      className="text-[14px] font-medium truncate"
+                      className="truncate text-[15px] font-medium"
                       style={{ color: isCurrent ? 'var(--accent)' : 'var(--text-primary)' }}
                     >
                       {vn.title}
                     </div>
-                    <div className="text-[12px] text-white/56 truncate mt-0.5">
+                    <div className="mt-0.5 truncate text-[13px] text-white/62">
                       {vn.credit} · {formatDuration(vn.durationMs)}
                     </div>
                   </div>
                 </button>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex shrink-0 items-center gap-1">
                   {isConfirming ? (
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(null)}
-                        className="px-2.5 py-1.5 min-h-[36px] rounded-full text-[11px] text-white/75 hover:bg-white/[0.08] cursor-pointer"
+                        className="min-h-[44px] cursor-pointer rounded-full px-3.5 py-2 text-[13px] text-white/75 hover:bg-white/8"
                       >
                         Cancel
                       </button>
@@ -204,7 +182,7 @@ export const VoiceNotesTab: React.FC<VoiceNotesTabProps> = ({
                         type="button"
                         disabled={deletingId === vn.id}
                         onClick={() => handleConfirmDelete(vn.id)}
-                        className="px-2.5 py-1.5 min-h-[36px] rounded-full text-[11px] font-medium bg-rose-500/85 text-white cursor-pointer"
+                        className="min-h-[44px] cursor-pointer rounded-full bg-rose-500/85 px-3.5 py-2 text-[13px] font-medium text-white"
                       >
                         Delete
                       </button>
@@ -215,12 +193,13 @@ export const VoiceNotesTab: React.FC<VoiceNotesTabProps> = ({
                         type="button"
                         onClick={() => onToggleLike(vn.track)}
                         aria-label={liked ? `Unlike ${vn.title}` : `Like ${vn.title}`}
-                        className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full hover:bg-white/[0.08] flex items-center justify-center cursor-pointer"
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full hover:bg-white/6"
                       >
                         <Heart
-                          className="w-4 h-4 stroke-[1.75]"
+                          className="h-4 w-4"
+                          strokeWidth={1.6}
                           style={{
-                            color: liked ? 'var(--accent)' : 'var(--text-tertiary)',
+                            color: liked ? 'var(--accent)' : 'var(--text-muted)',
                             fill: liked ? 'var(--accent)' : 'transparent',
                           }}
                         />
@@ -229,17 +208,17 @@ export const VoiceNotesTab: React.FC<VoiceNotesTabProps> = ({
                         type="button"
                         onClick={() => setConfirmDeleteId(vn.id)}
                         aria-label={`Delete ${vn.title}`}
-                        className="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full hover:bg-white/[0.08] text-white/46 hover:text-rose-300 flex items-center justify-center cursor-pointer"
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white/46 hover:bg-white/6 hover:text-rose-300"
                       >
-                        <Trash2 className="w-4 h-4 stroke-[1.75]" />
+                        <Trash2 className="h-4 w-4" strokeWidth={1.6} />
                       </button>
                     </>
                   )}
                 </div>
-              </div>
+              </StaggerItem>
             );
           })}
-        </div>
+        </StaggerList>
       )}
 
       <VoiceNoteCreatorSheet

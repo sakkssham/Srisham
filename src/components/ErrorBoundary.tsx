@@ -32,17 +32,16 @@ export class ErrorBoundary extends React.Component<
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-[100dvh] w-full bg-[#050506] flex items-center justify-center p-6 text-white/90">
-          <div className="liquid-glass-surface max-w-[380px] w-full rounded-[28px] p-6 text-center space-y-4">
-            <h2 className="text-[18px] font-semibold">Reconnecting Srisham</h2>
-            <p className="text-[13px] text-white/64 leading-relaxed">{this.state.message}</p>
+        <div className="min-h-[100dvh] w-full bg-[#09090B] flex items-center justify-center p-6 text-white">
+          <div className="surface-card max-w-[380px] w-full rounded-[20px] p-6 text-center space-y-4">
+            <h2 className="type-title text-white">Reconnecting Srisham</h2>
+            <p className="text-[14px] text-white/62 leading-relaxed">{this.state.message}</p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="glass-press w-full py-3 rounded-full text-[13px] font-medium cursor-pointer"
-              style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+              className="glass-press w-full py-3 rounded-full text-[14px] font-medium bg-white text-[#09090B] cursor-pointer"
             >
-              Reload App
+              Reload app
             </button>
           </div>
         </div>

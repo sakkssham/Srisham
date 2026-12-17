@@ -19,7 +19,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase.js';
+import { auth, db, handleFirestoreError, OperationType } from './firebase.js';
 import { apiJson, setInMemorySessionToken } from './api-client.js';
 import type { TrackMetadata, UserIdentity } from './session-state.js';
 import type { DrawingStroke } from './drawing-types.js';
@@ -601,6 +601,13 @@ export async function connectRoomSyncBridge(params: {
   listenerNames?: { SAKSHAM: string; HER: string };
   error?: string;
 }> {
+  let firebaseIdToken: string | undefined;
+  try {
+    firebaseIdToken = await auth.currentUser?.getIdToken();
+  } catch {
+    firebaseIdToken = undefined;
+  }
+
   const { ok, data, error } = await apiJson('/api/rooms/sync-bridge', {
     method: 'POST',
     body: JSON.stringify({
@@ -609,6 +616,7 @@ export async function connectRoomSyncBridge(params: {
       slot: params.slot,
       listenerNames: params.listenerNames,
       spotifyEnabled: params.spotifyEnabled,
+      ...(firebaseIdToken ? { firebaseIdToken } : {}),
     }),
   });
 

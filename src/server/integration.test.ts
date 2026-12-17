@@ -507,9 +507,20 @@ test('End-to-end Acceptance Suite (Security, Multi-tenancy, Library, Likes, Voic
   });
 
   // 12. Cloud Firestore Sync Bridge hydration + Cloud Voice Note WS playback
-  await t.test('12. Sync bridge hydrates permanent Firestore roomId, blocks wrong code, and syncs cloud voice notes', async () => {
+  await t.test('12. Sync bridge enforces strong room codes, blocks wrong code, and syncs cloud voice notes', async () => {
     const cloudRoomId = 'room_cloud_perm_test01';
-    const cloudCode = 'VELVET-MOON-7421';
+    const cloudCode = generateRoomCode(4);
+
+    // Weak room code is rejected with 400
+    const weakRes = await api('/api/rooms/sync-bridge', {
+      method: 'POST',
+      body: JSON.stringify({
+        roomId: cloudRoomId,
+        roomCode: 'ABC',
+        slot: 'SAKSHAM',
+      }),
+    });
+    assert.equal(weakRes.status, 400);
 
     const bridgeHim = await api('/api/rooms/sync-bridge', {
       method: 'POST',
@@ -526,12 +537,12 @@ test('End-to-end Acceptance Suite (Security, Multi-tenancy, Library, Likes, Voic
     const bridgeHimToken = (bridgeHim.body as any).sessionToken;
     assert.ok(bridgeHimToken);
 
-    // Wrong code for same roomId is rejected with 401
+    // Wrong strong code for same roomId is rejected with 401
     const badCode = await api('/api/rooms/sync-bridge', {
       method: 'POST',
       body: JSON.stringify({
         roomId: cloudRoomId,
-        roomCode: 'WRONG-CODE-9999',
+        roomCode: generateRoomCode(4),
         slot: 'HER',
       }),
     });

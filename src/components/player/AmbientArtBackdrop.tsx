@@ -12,6 +12,7 @@ interface AmbientArtBackdropProps {
   backdrop: AlbumArtBackdropStyle;
   ambientAtmosphere: boolean;
   isPlaying: boolean;
+  showWash?: boolean;
 }
 
 interface BackdropLayer {
@@ -21,18 +22,18 @@ interface BackdropLayer {
 }
 
 /**
- * Full-bleed atmospheric backdrop:
- * - Heavily blurred, oversized, slowly drifting copy of the current album art
- * - Crossfades smoothly over 800ms whenever the song changes
- * - Darkened ~70% with a soft radial vignette and ultra-faint film grain overlay
- * - UI always stays the clear hero
+ * Quiet, restrained canvas backdrop:
+ * - Solid near-black (#09090B) canvas everywhere
+ * - On the Listen page only, shows a very soft, low-opacity album-art color wash
+ *   that cross-fades calmly over 900ms when the song changes
+ * - Zero film grain, zero neon glows, zero infinite drift animations
  */
 export const AmbientArtBackdrop: React.FC<AmbientArtBackdropProps> = ({
   trackId,
   albumArtUrl,
   backdrop,
   ambientAtmosphere,
-  isPlaying,
+  showWash = true,
 }) => {
   const normalizedUrl = (albumArtUrl || '').trim();
   const [currentLayer, setCurrentLayer] = useState<BackdropLayer>({
@@ -65,7 +66,7 @@ export const AmbientArtBackdrop: React.FC<AmbientArtBackdropProps> = ({
     });
     const cleanupTimer = window.setTimeout(() => {
       setPreviousLayer(null);
-    }, 850);
+    }, 950);
 
     return () => {
       cancelAnimationFrame(frame);
@@ -73,19 +74,14 @@ export const AmbientArtBackdrop: React.FC<AmbientArtBackdropProps> = ({
     };
   }, [trackId, normalizedUrl, backdrop.backdropGradient]);
 
-  const blurPx = ambientAtmosphere
-    ? Math.max(42, Math.min(72, backdrop.blurIntensityPx))
-    : 40;
-  const satPercent = ambientAtmosphere
-    ? Math.max(105, Math.min(148, Math.round(backdrop.saturationPercent * 0.72)))
-    : 105;
+  const washVisible = showWash && ambientAtmosphere;
 
-  const renderLayerVisual = (layer: BackdropLayer, animateDrift: boolean) => (
+  const renderWashLayer = (layer: BackdropLayer) => (
     <div
-      className={`absolute inset-[-12%] ${animateDrift && ambientAtmosphere ? 'ambient-drift' : ''}`}
+      className="absolute inset-[-8%]"
       style={{
-        filter: `blur(${blurPx}px) saturate(${satPercent}%)`,
-        transform: animateDrift && ambientAtmosphere ? undefined : 'scale(1.32)',
+        filter: 'blur(72px) saturate(118%)',
+        transform: 'scale(1.16)',
       }}
     >
       {layer.imageUrl ? (
@@ -94,11 +90,11 @@ export const AmbientArtBackdrop: React.FC<AmbientArtBackdropProps> = ({
           alt=""
           aria-hidden="true"
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover opacity-55"
+          className="h-full w-full object-cover opacity-30"
         />
       ) : (
         <div
-          className="w-full h-full opacity-90"
+          className="h-full w-full opacity-35"
           style={{ background: layer.gradient }}
         />
       )}
@@ -108,48 +104,37 @@ export const AmbientArtBackdrop: React.FC<AmbientArtBackdropProps> = ({
   return (
     <div
       aria-hidden="true"
-      className="fixed inset-0 pointer-events-none overflow-hidden bg-[#050506] z-0"
+      className="fixed inset-0 z-0 pointer-events-none overflow-hidden bg-[#09090B]"
     >
-      {/* Outgoing layer during 800ms crossfade */}
-      {previousLayer && (
-        <div
-          className="absolute inset-0 transition-opacity duration-[800ms] ease-[cubic-bezier(0.16,1,0.3,1)]"
-          style={{ opacity: isFadingIn ? 1 : 0 }}
-        >
-          {renderLayerVisual(previousLayer, false)}
-        </div>
-      )}
-
-      {/* Active layer */}
       <div
-        className="absolute inset-0 transition-opacity duration-[800ms] ease-[cubic-bezier(0.16,1,0.3,1)]"
-        style={{ opacity: isFadingIn ? 0 : 1 }}
+        className="absolute inset-0 transition-opacity duration-700 ease-out"
+        style={{ opacity: washVisible ? 1 : 0 }}
       >
-        {renderLayerVisual(currentLayer, isPlaying || ambientAtmosphere)}
+        {previousLayer && (
+          <div
+            className="absolute inset-0 transition-opacity duration-[900ms] ease-out"
+            style={{ opacity: isFadingIn ? 1 : 0 }}
+          >
+            {renderWashLayer(previousLayer)}
+          </div>
+        )}
+
+        <div
+          className="absolute inset-0 transition-opacity duration-[900ms] ease-out"
+          style={{ opacity: isFadingIn ? 0 : 1 }}
+        >
+          {renderWashLayer(currentLayer)}
+        </div>
       </div>
 
-      {/* Soft low-saturation accent atmospheric glow behind hero */}
-      <div
-        className="absolute inset-0 transition-opacity duration-[800ms] ease-out"
-        style={{
-          background:
-            'radial-gradient(65% 48% at 50% 34%, var(--glow) 0%, transparent 74%)',
-          opacity: ambientAtmosphere ? 0.55 : 0.28,
-        }}
-      />
-
-      {/* ~70% Darkness Scrim + Edge Vignette so UI stays the calm hero */}
+      {/* Calm dark scrim keeping #09090B dominance and high contrast */}
       <div
         className="absolute inset-0"
         style={{
-          background: `
-            radial-gradient(ellipse at 50% 42%, rgba(5, 5, 6, 0.54) 0%, rgba(5, 5, 6, 0.78) 64%, rgba(5, 5, 6, 0.94) 100%)
-          `,
+          background:
+            'radial-gradient(ellipse at 50% 28%, rgba(9, 9, 11, 0.48) 0%, rgba(9, 9, 11, 0.86) 62%, #09090B 100%)',
         }}
       />
-
-      {/* Ultra-Faint Film Grain Texture */}
-      <div className="absolute inset-0 film-grain-overlay opacity-[0.04]" />
     </div>
   );
 };

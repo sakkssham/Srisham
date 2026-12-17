@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useRef } from 'react';
+import React, { useRef } from 'react';
 
 interface LiquidGlassPageProps {
   title: string;
@@ -12,14 +12,16 @@ interface LiquidGlassPageProps {
   footer?: React.ReactNode;
   /** When true, children fill the vertical page cleanly without extra scroll padding (e.g. Canvas) */
   fullBleedBody?: boolean;
+  /** Optional scroll position listener used to minimize the floating tab bar on scroll down */
+  onScrollPositionChange?: (scrollTop: number) => void;
   children: React.ReactNode;
 }
 
 /**
- * Full-screen Apple iOS 26 / visionOS Liquid Glass feature page container.
- * Gives every nav destination (Library, Canvas, Notes, Mood, Names, Together)
- * its own spacious, dedicated page framed in crystal-clear curved optical glass
- * with real-time overhead specular tracking, edge refraction, and zero dock overlap.
+ * Clean, spacious feature page layout:
+ * - Generous whitespace (24px–32px margins & editorial rhythm)
+ * - Scrollable content flows visibly underneath the floating MiniPlayer and
+ *   Apple Liquid Glass tab bar with dynamic clearance so every bottom item stays reachable
  */
 export const LiquidGlassPage: React.FC<LiquidGlassPageProps> = ({
   title,
@@ -27,80 +29,65 @@ export const LiquidGlassPage: React.FC<LiquidGlassPageProps> = ({
   headerActions,
   footer,
   fullBleedBody = false,
+  onScrollPositionChange,
   children,
 }) => {
-  const cardRef = useRef<HTMLElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
-    if (e.pointerType !== 'mouse') return;
-    const el = cardRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
-    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100;
-    el.style.setProperty('--glass-lx', `${Math.max(8, Math.min(92, px)).toFixed(1)}%`);
-    el.style.setProperty('--glass-ly', `${Math.max(6, Math.min(84, py)).toFixed(1)}%`);
-  }, []);
-
-  const handlePointerLeave = useCallback(() => {
-    const el = cardRef.current;
-    if (!el) return;
-    el.style.setProperty('--glass-lx', '24%');
-    el.style.setProperty('--glass-ly', '16%');
-  }, []);
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    onScrollPositionChange?.(e.currentTarget.scrollTop);
+  };
 
   return (
     <section
-      ref={cardRef}
       aria-label={title}
-      onPointerMove={handlePointerMove}
-      onPointerLeave={handlePointerLeave}
-      className="page-transition-in liquid-glass-surface liquid-glass-refract w-full max-w-[820px] mx-auto flex-1 min-h-0 rounded-[32px] flex flex-col overflow-hidden"
+      className="mx-auto flex w-full max-w-[780px] flex-1 min-h-0 flex-col"
     >
-      {/* Editorial Liquid Glass Page Header */}
-      <div className="relative z-10 px-5 sm:px-8 pt-5 sm:pt-6 pb-3.5 sm:pb-4 flex items-start justify-between gap-4 shrink-0">
+      {/* Editorial Page Header with calm breathing room */}
+      <div className="flex shrink-0 items-end justify-between gap-4 px-5 sm:px-7 pb-5 pt-5 sm:pt-6">
         <div className="min-w-0">
-          <h1 className="type-display text-[24px] sm:text-[30px] leading-tight truncate">
-            {title}
-          </h1>
+          <h1 className="type-hero truncate">{title}</h1>
           {subtitle && (
-            <p className="type-caption mt-1 truncate">{subtitle}</p>
+            <p className="type-caption mt-1.5 truncate">{subtitle}</p>
           )}
         </div>
         {headerActions && (
-          <div className="flex items-center gap-2 shrink-0">{headerActions}</div>
+          <div className="flex shrink-0 items-center gap-2">{headerActions}</div>
         )}
       </div>
 
-      {/* Subtle optical hairline divider */}
+      {/* Crisp 1px hairline divider */}
       <div
         aria-hidden="true"
-        className="relative z-10 mx-5 sm:mx-8 h-[1px] shrink-0"
-        style={{
-          background:
-            'linear-gradient(90deg, rgba(255,255,255,0.02) 0%, rgba(255,255,255,0.14) 24%, rgba(255,255,255,0.08) 76%, rgba(255,255,255,0.02) 100%)',
-        }}
+        className="mx-5 sm:mx-7 h-[1px] shrink-0 bg-white/8"
       />
 
       {/* Page Body */}
       <div
-        className={`relative z-10 flex-1 min-h-0 ${
+        ref={scrollRef}
+        onScroll={fullBleedBody ? undefined : handleScroll}
+        className={`flex-1 min-h-0 ${
           fullBleedBody
-            ? 'px-4 sm:px-6 pt-3.5 pb-4 sm:pb-5 flex flex-col'
-            : 'thin-scroll overflow-y-auto px-5 sm:px-8 pt-4 pb-5 sm:pb-6'
+            ? 'flex flex-col px-5 sm:px-7 pt-5'
+            : 'scrollbar-subtle overflow-y-auto px-5 sm:px-7 pt-7'
         }`}
+        style={{
+          paddingBottom: fullBleedBody
+            ? 'calc(var(--mini-player-bottom, 96px) + var(--mini-player-height, 60px) + 14px)'
+            : footer
+            ? '20px'
+            : 'var(--page-scroll-bottom, calc(192px + env(safe-area-inset-bottom, 0px)))',
+        }}
       >
         {children}
       </div>
 
-      {/* Optional Sticky Glass Footer (e.g. Shared Notes Composer) */}
+      {/* Optional Sticky Footer (e.g. Shared Notes Composer) tucked cleanly above MiniPlayer + Dock */}
       {footer && (
         <div
-          className="relative z-10 px-4 sm:px-7 pt-3 pb-4 sm:pb-5 shrink-0"
+          className="shrink-0 border-t border-white/8 bg-[#09090B]/95 px-5 sm:px-7 pt-3.5"
           style={{
-            borderTop: '1px solid rgba(255, 255, 255, 0.08)',
-            background:
-              'linear-gradient(180deg, rgba(255, 255, 255, 0.02) 0%, rgba(0, 0, 0, 0.16) 100%)',
+            paddingBottom: 'var(--page-footer-bottom, calc(172px + env(safe-area-inset-bottom, 0px)))',
           }}
         >
           {footer}

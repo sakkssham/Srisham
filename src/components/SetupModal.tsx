@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import type { User } from 'firebase/auth';
+import { motion } from 'motion/react';
 import { UserIdentity } from '../lib/session-state.js';
 import {
   KeyRound,
@@ -23,6 +24,7 @@ import {
   generateRoomCode,
 } from '../lib/room-codes.js';
 import { apiJson, setInMemorySessionToken } from '../lib/api-client.js';
+import { SkeletonList, StaggerItem, StaggerList } from './ui/MotionPrimitives.js';
 import {
   connectRoomSyncBridge,
   createPermanentRoom,
@@ -274,39 +276,35 @@ export const SetupModal: React.FC<SetupModalProps> = ({
     strength.score >= 3 ? '#34d399' : strength.score === 2 ? '#fbbf24' : '#fb7185';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-[#050506] overflow-y-auto">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0"
-        style={{
-          background:
-            'radial-gradient(60% 50% at 30% 25%, rgba(216, 167, 167, 0.16) 0%, transparent 65%), radial-gradient(55% 45% at 75% 75%, rgba(139, 124, 168, 0.14) 0%, transparent 65%)',
-        }}
-      />
-
-      <div className="liquid-glass-surface liquid-glass-refract w-full max-w-[448px] rounded-[32px] p-6 sm:p-8 space-y-6 text-white/94 relative overflow-hidden page-transition-in">
+    <div className="fixed inset-0 z-50 flex flex-col items-center overflow-y-auto bg-[#09090B] px-5 py-8 sm:p-8">
+      <motion.div
+        initial={{ opacity: 0, y: 12, scale: 0.985 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+        className="surface-flat relative my-auto w-full max-w-[440px] space-y-7 rounded-[20px] p-6 text-white sm:p-9"
+      >
         {/* Header */}
-        <div className="text-center space-y-2 relative z-10">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-full liquid-glass-inner mb-1">
-            <Disc3 className="w-6 h-6 stroke-[1.6]" style={{ color: 'var(--accent)' }} />
+        <div className="space-y-2.5 text-center">
+          <div className="surface-subtle mb-1 inline-flex h-12 w-12 items-center justify-center rounded-full">
+            <Disc3 className="h-6 w-6" strokeWidth={1.6} style={{ color: 'var(--accent)' }} />
           </div>
-          <h1 className="type-display text-[30px] leading-tight">Srisham</h1>
+          <h1 className="type-hero">Srisham</h1>
           <p className="type-caption">Private synchronized listening room for two</p>
         </div>
 
         {!firebaseUser ? (
-          <div className="space-y-4 relative z-10">
-            <div className="liquid-glass-inner p-4 rounded-[22px] space-y-2 text-center">
-              <p className="text-[13px] font-medium text-white/90">
-                Keep your room &amp; voice notes forever
+          <div className="space-y-4">
+            <div className="surface-subtle space-y-2 rounded-[20px] p-4 text-center">
+              <p className="text-[15px] font-medium text-white">
+                Keep your room and voice notes forever
               </p>
-              <p className="text-[12px] text-white/56 leading-relaxed">
-                Sign in once with Google so you automatically enter your room on every visit — no retyping room codes, and voice notes, notes, and drawings never vanish.
+              <p className="text-[13px] leading-relaxed text-white/62">
+                Sign in once with Google so you open straight into your room automatically — no retyping room codes, and voice notes, notes, and drawings stay saved.
               </p>
             </div>
 
             {error && (
-              <div role="alert" className="px-4 py-3 rounded-[18px] bg-rose-500/15 text-[12px] text-rose-200">
+              <div role="alert" className="rounded-[12px] border border-rose-400/25 bg-rose-500/10 px-4 py-3 text-[13px] text-rose-200">
                 {error}
               </div>
             )}
@@ -315,53 +313,47 @@ export const SetupModal: React.FC<SetupModalProps> = ({
               type="button"
               disabled={isSigningIn}
               onClick={handleGoogleSignIn}
-              className="glass-press w-full py-3.5 px-6 min-h-[48px] rounded-full font-medium text-[14px] disabled:opacity-50 flex items-center justify-center gap-2.5 cursor-pointer"
-              style={{
-                background:
-                  'linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #ffffff) 0%, var(--accent) 100%)',
-                color: 'var(--accent-ink)',
-                boxShadow: '0 10px 28px -6px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.45)',
-              }}
+              className="glass-press flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2.5 rounded-full bg-white px-6 py-3.5 text-[15px] font-medium text-[#09090B] hover:bg-white/92 disabled:opacity-50"
             >
               <span>{isSigningIn ? 'Signing in…' : 'Continue with Google'}</span>
-              {!isSigningIn && <ArrowRight className="w-4 h-4 stroke-[2]" />}
+              {!isSigningIn && <ArrowRight className="h-4 w-4" strokeWidth={1.8} />}
             </button>
           </div>
         ) : isExchangingInvite ? (
-          <div className="py-10 text-center space-y-3">
-            <p className="text-[14px] font-medium text-white/88">Opening your private invite…</p>
-            <p className="text-[12px] text-white/52">Verifying room pass</p>
+          <div className="space-y-3 py-10 text-center">
+            <p className="text-[15px] font-medium text-white">Opening your private invite…</p>
+            <p className="text-[13px] text-white/62">Verifying room pass</p>
           </div>
         ) : createdRoomResult ? (
-          <div className="space-y-5 relative z-10">
-            <div className="liquid-glass-inner p-4 rounded-[22px] space-y-3">
-              <div className="flex items-center gap-2 text-[12px] font-medium text-emerald-300">
-                <ShieldCheck className="w-4 h-4 shrink-0" />
+          <div className="space-y-5">
+            <div className="surface-subtle space-y-3 rounded-[20px] p-4">
+              <div className="flex items-center gap-2 text-[13px] font-medium text-emerald-300">
+                <ShieldCheck className="h-4 w-4 shrink-0" strokeWidth={1.6} />
                 <span>Your permanent room is ready</span>
               </div>
-              <p className="text-[12px] text-white/62 leading-relaxed">
-                Share this room code with your partner once. After both of you join, your app will open straight into this room automatically every time.
+              <p className="text-[13px] leading-relaxed text-white/62">
+                Share this room code with your partner once. After both of you join, your app opens straight into this room automatically every time.
               </p>
 
-              <div className="p-3.5 rounded-[16px] bg-black/35 font-mono text-[14px] text-center text-white/94 tracking-wide select-all break-all">
+              <div className="select-all break-all rounded-[12px] border border-white/10 bg-[#09090B] p-3.5 text-center font-mono text-[15px] text-white">
                 {createdRoomResult.roomCode}
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={handleCopyCreatedCode}
-                  className="liquid-glass-inner glass-press py-2.5 px-3 min-h-[44px] rounded-full text-[12px] font-medium text-white/90 flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="surface-flat glass-press flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 py-2.5 text-[13px] font-medium text-white"
                 >
-                  {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedCode ? <Check className="h-4 w-4 text-emerald-300" strokeWidth={1.6} /> : <Copy className="h-4 w-4" strokeWidth={1.6} />}
                   <span>{copiedCode ? 'Copied' : 'Copy code'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleCopyOneTimeInvite}
-                  className="liquid-glass-inner glass-press py-2.5 px-3 min-h-[44px] rounded-full text-[12px] font-medium text-white/90 flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="surface-flat glass-press flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 py-2.5 text-[13px] font-medium text-white"
                 >
-                  {copiedInvite ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <LinkIcon className="w-3.5 h-3.5" />}
+                  {copiedInvite ? <Check className="h-4 w-4 text-emerald-300" strokeWidth={1.6} /> : <LinkIcon className="h-4 w-4" strokeWidth={1.6} />}
                   <span>{copiedInvite ? 'Copied share' : 'Share invite'}</span>
                 </button>
               </div>
@@ -370,78 +362,78 @@ export const SetupModal: React.FC<SetupModalProps> = ({
             <button
               type="button"
               onClick={() => onComplete(createdRoomResult.session, createdRoomResult.permanentRoom)}
-              className="glass-press w-full py-3.5 px-6 min-h-[48px] rounded-full font-medium text-[14px] flex items-center justify-center gap-2 cursor-pointer"
-              style={{
-                background:
-                  'linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #ffffff) 0%, var(--accent) 100%)',
-                color: 'var(--accent-ink)',
-                boxShadow: '0 10px 28px -6px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.45)',
-              }}
+              className="glass-press flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-6 py-3.5 text-[15px] font-medium text-[#09090B]"
             >
-              <span>Enter Room</span>
-              <ArrowRight className="w-4 h-4 stroke-[2]" />
+              <span>Enter room</span>
+              <ArrowRight className="h-4 w-4" strokeWidth={1.8} />
             </button>
           </div>
         ) : (
-          <div className="space-y-5 relative z-10">
-            {/* Signed-in account pill */}
-            <div className="flex items-center justify-between px-3.5 py-2 rounded-full bg-white/[0.04] text-[12px]">
-              <span className="text-white/70 truncate">
+          <div className="space-y-5">
+            <div className="surface-subtle flex items-center justify-between rounded-full px-4 py-2 text-[13px]">
+              <span className="truncate text-white/75">
                 {firebaseUser.displayName || firebaseUser.email || 'Signed in'}
               </span>
               <button
                 type="button"
                 onClick={onSignOutGoogle}
-                className="text-white/48 hover:text-white/85 flex items-center gap-1 text-[11px] shrink-0 cursor-pointer"
+                className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[13px] text-white/50 hover:text-white"
               >
-                <LogOut className="w-3 h-3" />
+                <LogOut className="h-3.5 w-3.5" strokeWidth={1.6} />
                 <span>Sign out</span>
               </button>
             </div>
 
-            {/* 1-tap Saved Permanent Rooms */}
-            {!loadingSavedRooms && savedRooms.length > 0 && (
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-white/52 px-1">
-                  <Sparkles className="w-3 h-3" style={{ color: 'var(--accent)' }} />
-                  <span>Your saved rooms (1-tap rejoin)</span>
+            {loadingSavedRooms && (
+              <div className="space-y-2.5">
+                <div className="type-label flex items-center gap-1.5 px-1">
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.6} style={{ color: 'var(--accent)' }} />
+                  <span>Loading your saved rooms</span>
                 </div>
-                <div className="space-y-2">
-                  {savedRooms.map((room) => {
+                <SkeletonList rows={2} compact />
+              </div>
+            )}
+
+            {!loadingSavedRooms && savedRooms.length > 0 && (
+              <div className="space-y-3">
+                <div className="type-label flex items-center gap-1.5 px-1">
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.6} style={{ color: 'var(--accent)' }} />
+                  <span>Your saved rooms</span>
+                </div>
+                <StaggerList className="space-y-2.5">
+                  {savedRooms.map((room, idx) => {
                     const seat = room.mySlot || resolveMemberSlot(room, firebaseUser.uid);
                     const seatLabel = seat === 'HER' ? room.listenerNames.HER : room.listenerNames.SAKSHAM;
                     const isJoiningThis = rejoiningRoomId === room.roomId;
                     return (
-                      <button
-                        key={room.roomId}
-                        type="button"
-                        disabled={Boolean(rejoiningRoomId)}
-                        onClick={() => handleRejoinClick(room)}
-                        className="liquid-glass-inner glass-press w-full px-4 py-3 rounded-[20px] flex items-center justify-between gap-3 text-left cursor-pointer disabled:opacity-60"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-[14px] font-medium text-white/94 truncate">
-                            {room.listenerNames.SAKSHAM} &amp; {room.listenerNames.HER}
-                          </div>
-                          <div className="text-[11px] text-white/52 truncate font-mono mt-0.5">
-                            Seat: {seatLabel} · {room.roomCode}
-                          </div>
-                        </div>
-                        <span
-                          className="px-3.5 py-1.5 rounded-full text-[12px] font-medium shrink-0"
-                          style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+                      <StaggerItem key={room.roomId} index={idx}>
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.985 }}
+                          disabled={Boolean(rejoiningRoomId)}
+                          onClick={() => handleRejoinClick(room)}
+                          className="surface-subtle glass-press flex min-h-[60px] w-full cursor-pointer items-center justify-between gap-3 rounded-[20px] px-4 py-3 text-left disabled:opacity-60"
                         >
-                          {isJoiningThis ? 'Opening…' : 'Rejoin'}
-                        </span>
-                      </button>
+                          <div className="min-w-0">
+                            <div className="truncate text-[15px] font-medium text-white">
+                              {room.listenerNames.SAKSHAM} &amp; {room.listenerNames.HER}
+                            </div>
+                            <div className="mt-0.5 truncate font-mono text-[13px] text-white/50">
+                              {seatLabel} · {room.roomCode}
+                            </div>
+                          </div>
+                          <span className="shrink-0 rounded-full bg-white px-3.5 py-1.5 text-[13px] font-medium text-[#09090B]">
+                            {isJoiningThis ? 'Opening…' : 'Rejoin'}
+                          </span>
+                        </motion.button>
+                      </StaggerItem>
                     );
                   })}
-                </div>
+                </StaggerList>
               </div>
             )}
 
-            {/* Segmented Mode Toggle */}
-            <div className="liquid-glass-inner grid grid-cols-2 gap-1 p-1 rounded-full">
+            <div className="surface-subtle grid grid-cols-2 gap-1 rounded-full p-1">
               {(
                 [
                   { id: 'join', label: 'Join with code' },
@@ -457,15 +449,20 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                       setMode(tab.id);
                       setError(null);
                     }}
-                    className="glass-press py-2.5 min-h-[40px] rounded-full text-[12px] font-medium transition-all cursor-pointer"
+                    className="relative min-h-[44px] cursor-pointer rounded-full py-2 text-[13px] font-medium transition-colors"
                     style={{
-                      background: active
-                        ? 'linear-gradient(145deg, rgba(255,255,255,0.22) 0%, color-mix(in srgb, var(--accent-soft) 65%, rgba(255,255,255,0.08)) 100%)'
-                        : 'transparent',
                       color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                     }}
                   >
-                    {tab.label}
+                    {active && (
+                      <motion.span
+                        layoutId="setup-mode-pill"
+                        transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                        className="absolute inset-0 rounded-full bg-white/12"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
                   </button>
                 );
               })}
@@ -474,9 +471,9 @@ export const SetupModal: React.FC<SetupModalProps> = ({
             {mode === 'join' ? (
               <form onSubmit={handleJoinSubmit} className="space-y-4">
                 <div className="space-y-2">
-                  <label htmlFor="join-room-code" className="type-micro flex items-center gap-1.5">
-                    <KeyRound className="w-3.5 h-3.5 text-white/50" />
-                    <span>Room Code</span>
+                  <label htmlFor="join-room-code" className="type-label flex items-center gap-1.5">
+                    <KeyRound className="h-3.5 w-3.5 text-white/50" strokeWidth={1.6} />
+                    <span>Room code</span>
                   </label>
                   <input
                     id="join-room-code"
@@ -487,17 +484,17 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                       setError(null);
                     }}
                     placeholder="e.g. maple-orbit-velvet-harbor"
-                    className="liquid-glass-inner w-full px-4 py-3 min-h-[46px] rounded-[18px] font-mono text-[13px] text-white/94 placeholder:text-white/38 transition"
+                    className="min-h-[46px] w-full rounded-[12px] border border-white/10 bg-[#09090B] px-4 py-3 font-mono text-base text-white placeholder:text-white/38"
                     autoComplete="off"
                     spellCheck="false"
                   />
-                  <p className="text-[11px] text-white/46 px-1">
+                  <p className="px-1 text-[13px] text-white/50">
                     Your seat is assigned automatically and saved to your Google account.
                   </p>
                 </div>
 
                 {error && (
-                  <div role="alert" className="px-4 py-3 rounded-[18px] bg-rose-500/15 text-[12px] text-rose-200">
+                  <div role="alert" className="rounded-[12px] border border-rose-400/25 bg-rose-500/10 px-4 py-3 text-[13px] text-rose-200">
                     {error}
                   </div>
                 )}
@@ -505,23 +502,16 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                 <button
                   type="submit"
                   disabled={isSubmitting || joinCode.trim().length < 4}
-                  className="glass-press w-full py-3.5 px-6 min-h-[48px] rounded-full font-medium text-[14px] disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
-                  style={{
-                    background:
-                      'linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #ffffff) 0%, var(--accent) 100%)',
-                    color: 'var(--accent-ink)',
-                    boxShadow: '0 10px 28px -6px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.45)',
-                  }}
+                  className="glass-press flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-6 py-3.5 text-[15px] font-medium text-[#09090B] disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  <span>{isSubmitting ? 'Joining room…' : 'Join Private Room'}</span>
-                  {!isSubmitting && <ArrowRight className="w-4 h-4 stroke-[2]" />}
+                  <span>{isSubmitting ? 'Connecting private room…' : 'Join private room'}</span>
+                  {!isSubmitting && <ArrowRight className="h-4 w-4" strokeWidth={1.8} />}
                 </button>
               </form>
             ) : (
               <form onSubmit={handleCreateSubmit} className="space-y-4">
-                {/* Slot Selection */}
                 <div className="space-y-2">
-                  <label className="type-micro block">1. Pick your seat</label>
+                  <label className="type-label block">1. Pick your seat</label>
                   <div className="grid grid-cols-2 gap-3">
                     {(
                       [
@@ -531,24 +521,32 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                     ).map((item) => {
                       const selected = selectedSlot === item.id;
                       return (
-                        <button
+                        <motion.button
                           key={item.id}
                           type="button"
+                          whileTap={{ scale: 0.97 }}
                           aria-pressed={selected}
                           onClick={() => {
                             setSelectedSlot(item.id);
                             setError(null);
                           }}
-                          className="liquid-glass-inner glass-press py-3.5 px-3 rounded-[22px] text-center flex flex-col items-center gap-0.5 min-h-[68px] cursor-pointer"
+                          className="surface-subtle relative flex min-h-[68px] cursor-pointer flex-col items-center justify-center gap-0.5 overflow-hidden rounded-[20px] px-3 py-3 text-center"
                           style={{
-                            background: selected
-                              ? 'linear-gradient(145deg, color-mix(in srgb, var(--accent-soft) 80%, rgba(255,255,255,0.16)) 0%, color-mix(in srgb, var(--accent-soft) 38%, rgba(255,255,255,0.05)) 100%)'
-                              : undefined,
+                            borderColor: selected ? 'var(--accent-border)' : undefined,
                           }}
                         >
-                          <span className="text-[14px] font-semibold tracking-wide text-white/94">{item.label}</span>
-                          <span className="text-[11px] text-white/54">{item.caption}</span>
-                        </button>
+                          {selected && (
+                            <motion.span
+                              layoutId="setup-seat-pill"
+                              transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                              className="absolute inset-0 rounded-[20px]"
+                              style={{ backgroundColor: 'var(--accent-soft)' }}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="relative z-10 text-[15px] font-semibold text-white">{item.label}</span>
+                          <span className="relative z-10 text-[13px] text-white/62">{item.caption}</span>
+                        </motion.button>
                       );
                     })}
                   </div>
@@ -556,14 +554,14 @@ export const SetupModal: React.FC<SetupModalProps> = ({
 
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <label className="type-micro">2. Choose Room Code</label>
+                    <label className="type-label">2. Choose room code</label>
                     <button
                       type="button"
                       onClick={() => {
                         setCreateCodeMode((prev) => (prev === 'generated' ? 'custom' : 'generated'));
                         setError(null);
                       }}
-                      className="text-[11px] font-medium cursor-pointer"
+                      className="min-h-[44px] cursor-pointer px-1 text-[13px] font-medium"
                       style={{ color: 'var(--accent)' }}
                     >
                       {createCodeMode === 'generated' ? 'Use custom code' : 'Use 4-word code'}
@@ -571,17 +569,17 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                   </div>
 
                   {createCodeMode === 'generated' ? (
-                    <div className="liquid-glass-inner px-3.5 py-2.5 rounded-[18px] flex items-center justify-between gap-2">
-                      <span className="font-mono text-[13px] text-white/94 truncate select-all">
+                    <div className="surface-subtle flex items-center justify-between gap-2 rounded-[12px] px-3.5 py-2.5">
+                      <span className="select-all truncate font-mono text-[13px] text-white">
                         {generatedCode}
                       </span>
                       <button
                         type="button"
                         onClick={() => setGeneratedCode(generateRoomCode(4))}
                         aria-label="Generate another 4-word room code"
-                        className="liquid-glass-inner glass-press w-9 h-9 rounded-full flex items-center justify-center text-white/75 hover:text-white cursor-pointer shrink-0"
+                        className="glass-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-full text-white/75 hover:bg-white/8 hover:text-white"
                       >
-                        <RefreshCw className="w-3.5 h-3.5" />
+                        <RefreshCw className="h-4 w-4" strokeWidth={1.6} />
                       </button>
                     </div>
                   ) : (
@@ -593,14 +591,13 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                         setError(null);
                       }}
                       placeholder="At least 16 chars or 4+ words"
-                      className="liquid-glass-inner w-full px-4 py-3 min-h-[44px] rounded-[18px] font-mono text-[13px] text-white/94 placeholder:text-white/38"
+                      className="min-h-[46px] w-full rounded-[12px] border border-white/10 bg-[#09090B] px-4 py-3 font-mono text-base text-white placeholder:text-white/38"
                       autoComplete="off"
                       spellCheck="false"
                     />
                   )}
 
-                  {/* Strength Meter */}
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <div className="grid grid-cols-4 gap-1.5">
                       {[1, 2, 3, 4].map((step) => (
                         <div
@@ -613,17 +610,17 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                         />
                       ))}
                     </div>
-                    <div className="flex items-center justify-between text-[11px]">
+                    <div className="flex items-center justify-between text-[13px]">
                       <span style={{ color: strengthColor }}>{strength.label}</span>
-                      <span className="text-white/48">
-                        {strength.reason || 'Permanent cloud room · saved forever'}
+                      <span className="text-white/50">
+                        {strength.reason || 'Permanent cloud room'}
                       </span>
                     </div>
                   </div>
                 </div>
 
                 {error && (
-                  <div role="alert" className="px-4 py-3 rounded-[18px] bg-rose-500/15 text-[12px] text-rose-200">
+                  <div role="alert" className="rounded-[12px] border border-rose-400/25 bg-rose-500/10 px-4 py-3 text-[13px] text-rose-200">
                     {error}
                   </div>
                 )}
@@ -631,22 +628,16 @@ export const SetupModal: React.FC<SetupModalProps> = ({
                 <button
                   type="submit"
                   disabled={isSubmitting || !strength.valid}
-                  className="glass-press w-full py-3.5 px-6 min-h-[48px] rounded-full font-medium text-[14px] disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
-                  style={{
-                    background:
-                      'linear-gradient(145deg, color-mix(in srgb, var(--accent) 92%, #ffffff) 0%, var(--accent) 100%)',
-                    color: 'var(--accent-ink)',
-                    boxShadow: '0 10px 28px -6px var(--glow), inset 0 1px 0 rgba(255, 255, 255, 0.45)',
-                  }}
+                  className="glass-press flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-white px-6 py-3.5 text-[15px] font-medium text-[#09090B] disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  <span>{isSubmitting ? 'Creating room…' : 'Create Private Room'}</span>
-                  {!isSubmitting && <ArrowRight className="w-4 h-4 stroke-[2]" />}
+                  <span>{isSubmitting ? 'Securing private room…' : 'Create private room'}</span>
+                  {!isSubmitting && <ArrowRight className="h-4 w-4" strokeWidth={1.8} />}
                 </button>
               </form>
             )}
           </div>
         )}
-      </div>
+      </motion.div>
     </div>
   );
 };

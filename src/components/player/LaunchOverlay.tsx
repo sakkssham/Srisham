@@ -8,8 +8,7 @@ import React, { useEffect, useState } from 'react';
 const LAUNCH_STORAGE_KEY = 'srisham_launch_shown_v1';
 
 /**
- * Quiet, under-1.2s once-per-session launch moment:
- * "Srisham" fades in over #050506 and dissolves seamlessly into the player.
+ * Quiet, under-1s once-per-session launch moment over #09090B.
  */
 export const LaunchOverlay: React.FC = () => {
   const [phase, setPhase] = useState<'visible' | 'fading' | 'done'>(() => {
@@ -29,8 +28,8 @@ export const LaunchOverlay: React.FC = () => {
 
   useEffect(() => {
     if (phase === 'done') return;
-    const fadeTimer = window.setTimeout(() => setPhase('fading'), 620);
-    const doneTimer = window.setTimeout(() => setPhase('done'), 1120);
+    const fadeTimer = window.setTimeout(() => setPhase('fading'), 500);
+    const doneTimer = window.setTimeout(() => setPhase('done'), 920);
     return () => {
       window.clearTimeout(fadeTimer);
       window.clearTimeout(doneTimer);
@@ -42,13 +41,13 @@ export const LaunchOverlay: React.FC = () => {
   return (
     <div
       aria-hidden="true"
-      className={`fixed inset-0 z-[80] flex items-center justify-center bg-[#050506] pointer-events-none transition-opacity duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+      className={`pointer-events-none fixed inset-0 z-[80] flex items-center justify-center bg-[#09090B] transition-opacity duration-400 ease-out ${
         phase === 'fading' ? 'opacity-0' : 'opacity-100'
       }`}
     >
       <span
-        className={`type-display text-[32px] tracking-[-0.02em] text-white/92 transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-          phase === 'fading' ? 'opacity-0 scale-[0.98]' : 'opacity-100 scale-100'
+        className={`type-hero transition-opacity duration-400 ease-out ${
+          phase === 'fading' ? 'opacity-0' : 'opacity-100'
         }`}
       >
         Srisham

@@ -18,6 +18,7 @@ import {
   timingSafeEqualStr,
 } from '../security/crypto.js';
 import { loadServerConfig, safeLog } from '../security/env.js';
+import { verifyFirebaseIdToken } from '../security/firebase-id-token.js';
 import {
   AuthenticatedRequest,
   clearSessionCookie,
@@ -248,8 +249,8 @@ export function createRoomsRouter(
   });
 
   // Hydrate or reconnect a permanent Firestore room on the real-time WebSocket sync server.
-  // Ensures both partners automatically reconnect to the exact same roomId even after Cloud Run scales to zero.
-  router.post('/sync-bridge', (req: Request, res: Response) => {
+  // Enforces room-code strength, rate limits, and invite-key or verified Firebase ID token when hydrating a cold room.
+  router.post('/sync-bridge', async (req: Request, res: Response) => {
     const ip = getClientIp(req);
     const check = roomJoinLimiter.check(ip);
     if (!check.allowed) {
@@ -266,8 +267,25 @@ export function createRoomsRouter(
       return;
     }
 
+    const cfg = loadServerConfig();
     const storage = getStorage();
-    const { roomId, roomCode, slot, listenerNames, spotifyEnabled, deviceName } = parsed.data;
+    const {
+      roomId,
+      roomCode,
+      slot,
+      inviteKey,
+      firebaseIdToken,
+      listenerNames,
+      spotifyEnabled,
+      deviceName,
+    } = parsed.data;
+
+    const strength = evaluateRoomCodeStrength(roomCode);
+    if (!strength.valid) {
+      res.status(400).json({ error: strength.reason || 'Room code is too weak' });
+      return;
+    }
+
     const codeHash = hmacRoomCode(roomCode);
     const now = Date.now();
 
@@ -290,6 +308,33 @@ export function createRoomsRouter(
         room = { ...room, listenerNames };
       }
     } else {
+      const createLimit = roomCreateLimiter.consume(ip);
+      if (!createLimit.allowed) {
+        res.status(429).json({
+          error: `Too many room hydrations. Try again in ${createLimit.retryAfterSec}s.`,
+        });
+        return;
+      }
+
+      if (cfg.roomCreationMode === 'invite') {
+        const hasValidInviteKey = Boolean(
+          cfg.inviteKey && inviteKey && timingSafeEqualStr(inviteKey, cfg.inviteKey)
+        );
+        if (!hasValidInviteKey) {
+          const headerToken =
+            typeof req.headers['x-firebase-id-token'] === 'string'
+              ? req.headers['x-firebase-id-token'].trim()
+              : undefined;
+          const verifiedUser = await verifyFirebaseIdToken(headerToken || firebaseIdToken);
+          if (!verifiedUser || !verifiedUser.emailVerified) {
+            res.status(403).json({
+              error: 'Valid invite key or verified account token is required to hydrate a room.',
+            });
+            return;
+          }
+        }
+      }
+
       roomJoinLimiter.recordSuccess(ip);
       room = storage.createRoom({
         id: roomId,

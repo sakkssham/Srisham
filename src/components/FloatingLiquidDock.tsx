@@ -3,239 +3,654 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useRef, useState, useCallback, useEffect } from 'react';
-import { Disc3, ListMusic, PenTool, MessageSquareText, Palette, Users } from 'lucide-react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import {
+  Disc3,
+  ListMusic,
+  PenTool,
+  MessageSquareText,
+  Sparkles,
+  Users,
+} from 'lucide-react';
+import {
+  detectSvgBackdropFilterSupport,
+  generateDisplacementMapDataUrl,
+} from '../lib/liquid-glass-sdf.js';
+import {
+  applyRubberBand,
+  computeSquashStretch,
+  DRAG_FOLLOW_SPRING,
+  PRESS_LIFT_SPRING,
+  projectTabLandingIndex,
+  RELEASE_SNAP_SPRING,
+  stepSpring,
+} from '../lib/tab-bar-physics.js';
 
-export type DockActionId = 'player' | 'library' | 'canvas' | 'notes' | 'mood' | 'names';
+export type DockPage = 'player' | 'library' | 'canvas' | 'notes' | 'mood' | 'names';
+export type DockActionId = DockPage;
 
 interface FloatingLiquidDockProps {
-  activePage: DockActionId | null;
-  hidden?: boolean;
+  activePage: DockPage | null;
+  onSelectPage: (page: DockPage) => void;
+  hasUnreadNotes?: boolean;
   unreadNotesCount?: number;
+  isFocusMode?: boolean;
   dimmed?: boolean;
-  onSelectPage: (page: DockActionId) => void;
+  hidden?: boolean;
+  minimized?: boolean;
 }
 
-interface DockItem {
-  id: DockActionId;
+interface DockItemConfig {
+  id: DockPage;
   label: string;
-  ariaLabel: string;
-  icon: React.FC<{ className?: string }>;
-  badgeCount?: number;
+  Icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }
 
-/**
- * Floating Apple iOS 26 Liquid Glass Navigation Capsule:
- * - Dedicated page link for every feature: Player, Library, Canvas, Notes, Mood, Names
- * - Icon-only at rest; active page expands smoothly to reveal its label
- * - Curved optical glass droplet lens glides between pages in a 350ms spring
- */
+const DOCK_ITEMS: DockItemConfig[] = [
+  { id: 'player', label: 'Listen', Icon: Disc3 },
+  { id: 'library', label: 'Library', Icon: ListMusic },
+  { id: 'canvas', label: 'Canvas', Icon: PenTool },
+  { id: 'notes', label: 'Notes', Icon: MessageSquareText },
+  { id: 'mood', label: 'Mood', Icon: Sparkles },
+  { id: 'names', label: 'Names', Icon: Users },
+];
+
+const DEFAULT_BAR_HEIGHT = 64;
+const LENS_INSET_Y = 5;
+const INNER_PADDING_X = 5;
+const LIFT_SCALE = 1.22;
+
 export const FloatingLiquidDock: React.FC<FloatingLiquidDockProps> = ({
   activePage,
-  hidden = false,
-  unreadNotesCount = 0,
-  dimmed = false,
   onSelectPage,
+  hasUnreadNotes = false,
+  unreadNotesCount = 0,
+  isFocusMode = false,
+  dimmed = false,
+  hidden = false,
+  minimized = false,
 }) => {
-  const dockRef = useRef<HTMLElement | null>(null);
-  const buttonRefs = useRef<Record<DockActionId, HTMLButtonElement | null>>({
-    player: null,
-    library: null,
-    canvas: null,
-    notes: null,
-    mood: null,
-    names: null,
+  const showUnreadDot = hasUnreadNotes || unreadNotesCount > 0;
+  const isFadedOut = isFocusMode || dimmed || hidden;
+  const uid = useId().replace(/:/g, '');
+  const barFilterId = `lg-bar-${uid}`;
+  const lensRestFilterId = `lg-lens-rest-${uid}`;
+  const lensLiftFilterId = `lg-lens-lift-${uid}`;
+
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const lensRef = useRef<HTMLDivElement | null>(null);
+  const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const [barWidth, setBarWidth] = useState(350);
+  const [barHeight, setBarHeight] = useState(DEFAULT_BAR_HEIGHT);
+  const [svgRefractionEnabled, setSvgRefractionEnabled] = useState(false);
+  const [barMapUrl, setBarMapUrl] = useState<string | null>(null);
+  const [lensMapUrl, setLensMapUrl] = useState<string | null>(null);
+  const [isLifted, setIsLifted] = useState(false);
+
+  const lensHeight = Math.max(42, barHeight - LENS_INSET_Y * 2);
+
+  const activeIndex = Math.max(
+    0,
+    DOCK_ITEMS.findIndex((item) => item.id === activePage)
+  );
+  const tabCount = DOCK_ITEMS.length;
+  const innerWidth = Math.max(120, barWidth - INNER_PADDING_X * 2);
+  const tabWidth = innerWidth / tabCount;
+
+  // Mutable physics state for zero-re-render 60fps animation loop
+  const physRef = useRef({
+    x: activeIndex * tabWidth,
+    vx: 0,
+    targetX: activeIndex * tabWidth,
+    scale: 1,
+    vScale: 0,
+    targetScale: 1,
+    dragging: false,
+    pointerId: -1,
+    dragOriginX: 0,
+    lastPointerX: 0,
+    lastPointerTime: 0,
+    pointerVx: 0,
+    movedDuringPointer: false,
+    lastHapticIndex: activeIndex,
+    rafId: 0,
+    lastFrameTime: 0,
   });
 
-  const [hoveredId, setHoveredId] = useState<DockActionId | null>(null);
-  const [lensStyle, setLensStyle] = useState<{
-    x: number;
-    width: number;
-    visible: boolean;
-  }>({ x: 0, width: 0, visible: false });
-
-  const items: DockItem[] = [
-    {
-      id: 'player',
-      label: 'Listen',
-      ariaLabel: 'Now Playing page',
-      icon: Disc3,
-    },
-    {
-      id: 'library',
-      label: 'Library',
-      ariaLabel: 'Music Library page',
-      icon: ListMusic,
-    },
-    {
-      id: 'canvas',
-      label: 'Canvas',
-      ariaLabel: 'Shared Drawing Canvas page',
-      icon: PenTool,
-    },
-    {
-      id: 'notes',
-      label: 'Notes',
-      ariaLabel:
-        unreadNotesCount > 0 ? `Shared Notes page (${unreadNotesCount} unread)` : 'Shared Notes page',
-      icon: MessageSquareText,
-      badgeCount: activePage !== 'notes' && unreadNotesCount > 0 ? unreadNotesCount : 0,
-    },
-    {
-      id: 'mood',
-      label: 'Mood',
-      ariaLabel: 'Mood and Atmosphere page',
-      icon: Palette,
-    },
-    {
-      id: 'names',
-      label: 'Names',
-      ariaLabel: 'Listener Names page',
-      icon: Users,
-    },
-  ];
-
-  const targetLensId: DockActionId | null = hoveredId || activePage;
-
-  const updateLensGeometry = useCallback(() => {
-    const dockEl = dockRef.current;
-    if (!dockEl || !targetLensId) {
-      setLensStyle((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+  // Detect Chromium SVG backdrop-filter support once on mount & media changes
+  useEffect(() => {
+    const evaluate = () => {
+      setSvgRefractionEnabled(detectSvgBackdropFilterSupport());
+    };
+    evaluate();
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return;
     }
-    const btnEl = buttonRefs.current[targetLensId];
-    if (!btnEl) return;
-
-    const dockRect = dockEl.getBoundingClientRect();
-    const btnRect = btnEl.getBoundingClientRect();
-    setLensStyle({
-      x: btnRect.left - dockRect.left,
-      width: btnRect.width,
-      visible: true,
-    });
-  }, [targetLensId]);
-
-  useEffect(() => {
-    const raf = requestAnimationFrame(updateLensGeometry);
-    const settleTimer = window.setTimeout(updateLensGeometry, 240);
-    window.addEventListener('resize', updateLensGeometry);
+    const rmQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const rtQuery = window.matchMedia('(prefers-reduced-transparency: reduce)');
+    rmQuery.addEventListener?.('change', evaluate);
+    rtQuery.addEventListener?.('change', evaluate);
     return () => {
-      cancelAnimationFrame(raf);
-      window.clearTimeout(settleTimer);
-      window.removeEventListener('resize', updateLensGeometry);
+      rmQuery.removeEventListener?.('change', evaluate);
+      rtQuery.removeEventListener?.('change', evaluate);
     };
-  }, [updateLensGeometry, activePage, hidden]);
-
-  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
-    if (e.pointerType !== 'mouse') return;
-    const el = dockRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
-    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100;
-    el.style.setProperty('--glass-lx', `${Math.max(6, Math.min(94, px)).toFixed(1)}%`);
-    el.style.setProperty('--glass-ly', `${Math.max(10, Math.min(90, py)).toFixed(1)}%`);
   }, []);
 
-  const handlePointerLeave = useCallback(() => {
-    setHoveredId(null);
-    const el = dockRef.current;
+  // Measure bar width & height via ResizeObserver
+  useEffect(() => {
+    const el = barRef.current;
     if (!el) return;
-    el.style.setProperty('--glass-lx', '24%');
-    el.style.setProperty('--glass-ly', '16%');
-  }, []);
 
-  const handlePress = (id: DockActionId) => {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      try {
-        navigator.vibrate(10);
-      } catch {}
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0) {
+        setBarWidth(Math.round(rect.width));
+      }
+      if (rect.height > 0) {
+        setBarHeight(Math.round(rect.height));
+      }
+    };
+    measure();
+
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
     }
-    onSelectPage(id);
+
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Regenerate SDF displacement maps whenever bar dimensions change (Chromium path)
+  useEffect(() => {
+    if (!svgRefractionEnabled || barWidth <= 0 || barHeight <= 0) {
+      setBarMapUrl(null);
+      setLensMapUrl(null);
+      return;
+    }
+    const nextBarMap = generateDisplacementMapDataUrl(
+      barWidth,
+      barHeight,
+      barHeight / 2,
+      18
+    );
+    const nextLensMap = generateDisplacementMapDataUrl(
+      Math.max(44, Math.round(tabWidth)),
+      lensHeight,
+      lensHeight / 2,
+      14
+    );
+    setBarMapUrl(nextBarMap);
+    setLensMapUrl(nextLensMap);
+  }, [svgRefractionEnabled, barWidth, barHeight, tabWidth, lensHeight]);
+
+  // Apply lens transform directly to DOM without React re-renders
+  const applyLensTransform = useCallback((x: number, scale: number, vx: number, active: boolean) => {
+    const el = lensRef.current;
+    if (!el) return;
+    const { scaleX, scaleY } = active ? computeSquashStretch(vx) : { scaleX: 1, scaleY: 1 };
+    const sx = scale * scaleX;
+    const sy = scale * scaleY;
+    const tx = INNER_PADDING_X + x;
+    el.style.transform = `translate3d(${tx.toFixed(2)}px, 0px, 0px) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+    el.style.willChange = active ? 'transform' : 'auto';
+  }, []);
+
+  // Start / continue requestAnimationFrame spring loop
+  const kickSpringLoop = useCallback(() => {
+    const p = physRef.current;
+    if (p.rafId) return;
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (reducedMotion) {
+      p.x = p.targetX;
+      p.vx = 0;
+      p.scale = p.targetScale;
+      p.vScale = 0;
+      applyLensTransform(p.x, p.scale, 0, false);
+      return;
+    }
+
+    p.lastFrameTime = performance.now();
+
+    const tick = (now: number) => {
+      const dt = (now - p.lastFrameTime) / 1000;
+      p.lastFrameTime = now;
+
+      const xSpring = p.dragging ? DRAG_FOLLOW_SPRING : RELEASE_SNAP_SPRING;
+      const nextX = stepSpring(p.x, p.vx, p.targetX, xSpring, dt, 0.08);
+      const nextScale = stepSpring(
+        p.scale,
+        p.vScale,
+        p.targetScale,
+        PRESS_LIFT_SPRING,
+        dt,
+        0.002
+      );
+
+      p.x = nextX.value;
+      p.vx = nextX.velocity;
+      p.scale = nextScale.value;
+      p.vScale = nextScale.velocity;
+
+      const keepRunning = p.dragging || !nextX.settled || !nextScale.settled;
+      applyLensTransform(p.x, p.scale, p.vx, keepRunning);
+
+      if (keepRunning) {
+        p.rafId = requestAnimationFrame(tick);
+      } else {
+        p.rafId = 0;
+      }
+    };
+
+    p.rafId = requestAnimationFrame(tick);
+  }, [applyLensTransform]);
+
+  // Keep lens synced when activePage or barWidth changes externally
+  useEffect(() => {
+    const p = physRef.current;
+    const nextTarget = activeIndex * tabWidth;
+    p.targetX = nextTarget;
+    p.lastHapticIndex = activeIndex;
+    if (!p.dragging) {
+      if (Math.abs(p.x - nextTarget) > barWidth) {
+        p.x = nextTarget;
+        p.vx = 0;
+        applyLensTransform(p.x, p.scale, 0, false);
+      } else {
+        kickSpringLoop();
+      }
+    }
+  }, [activeIndex, tabWidth, barWidth, applyLensTransform, kickSpringLoop]);
+
+  // Cleanup animation frame on unmount
+  useEffect(() => {
+    return () => {
+      if (physRef.current.rafId) {
+        cancelAnimationFrame(physRef.current.rafId);
+      }
+    };
+  }, []);
+
+  const getRelativePointerX = (clientX: number): number => {
+    const rect = barRef.current?.getBoundingClientRect();
+    if (!rect) return 0;
+    return clientX - rect.left - INNER_PADDING_X - tabWidth / 2;
+  };
+
+  const triggerHapticTick = () => {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(8);
+      }
+    } catch {
+      // Ignore unsupported vibration errors
+    }
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const el = barRef.current;
+    if (!el) return;
+
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic pointer events may not support capture
+    }
+
+    const p = physRef.current;
+    const maxLensX = Math.max(0, (tabCount - 1) * tabWidth);
+    const pointerLensX = applyRubberBand(getRelativePointerX(e.clientX), 0, maxLensX, 0.3);
+
+    p.dragging = true;
+    p.pointerId = e.pointerId;
+    p.dragOriginX = e.clientX;
+    p.lastPointerX = e.clientX;
+    p.lastPointerTime = performance.now();
+    p.pointerVx = 0;
+    p.movedDuringPointer = false;
+    p.targetX = pointerLensX;
+    p.targetScale = LIFT_SCALE;
+
+    setIsLifted(true);
+    kickSpringLoop();
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const p = physRef.current;
+    if (!p.dragging || p.pointerId !== e.pointerId) return;
+
+    const now = performance.now();
+    const dt = Math.max(0.004, (now - p.lastPointerTime) / 1000);
+    const dx = e.clientX - p.lastPointerX;
+    const instantVx = dx / dt;
+    // Exponential smoothing for clean release velocity projection
+    p.pointerVx = p.pointerVx * 0.65 + instantVx * 0.35;
+    p.lastPointerX = e.clientX;
+    p.lastPointerTime = now;
+
+    if (Math.abs(e.clientX - p.dragOriginX) > 4) {
+      p.movedDuringPointer = true;
+    }
+
+    const maxLensX = Math.max(0, (tabCount - 1) * tabWidth);
+    const clampedX = applyRubberBand(getRelativePointerX(e.clientX), 0, maxLensX, 0.3);
+    p.targetX = clampedX;
+
+    // Live tab switching as the lens crosses each tab center
+    const hoveredIndex = Math.max(
+      0,
+      Math.min(tabCount - 1, Math.round(clampedX / tabWidth))
+    );
+    if (hoveredIndex !== p.lastHapticIndex) {
+      p.lastHapticIndex = hoveredIndex;
+      triggerHapticTick();
+      const targetItem = DOCK_ITEMS[hoveredIndex];
+      if (targetItem && targetItem.id !== activePage) {
+        onSelectPage(targetItem.id);
+      }
+    }
+
+    kickSpringLoop();
+  };
+
+  const finishPointerInteraction = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const p = physRef.current;
+    if (!p.dragging || p.pointerId !== e.pointerId) return;
+
+    try {
+      barRef.current?.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if not captured
+    }
+
+    p.dragging = false;
+    p.pointerId = -1;
+    p.targetScale = 1;
+    setIsLifted(false);
+
+    let nextIndex = activeIndex;
+    if (!cancelled) {
+      if (p.movedDuringPointer) {
+        nextIndex = projectTabLandingIndex(p.x, p.pointerVx, tabWidth, tabCount);
+      } else {
+        // Simple tap: snap directly to tapped slot
+        const tapLensX = getRelativePointerX(e.clientX);
+        nextIndex = Math.max(0, Math.min(tabCount - 1, Math.round(tapLensX / tabWidth)));
+      }
+    }
+
+    p.targetX = nextIndex * tabWidth;
+    p.lastHapticIndex = nextIndex;
+    const chosen = DOCK_ITEMS[nextIndex];
+    if (chosen && chosen.id !== activePage) {
+      triggerHapticTick();
+      onSelectPage(chosen.id);
+    }
+
+    kickSpringLoop();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    let targetIndex = activeIndex;
+    if (e.key === 'ArrowRight') {
+      targetIndex = (activeIndex + 1) % tabCount;
+    } else if (e.key === 'ArrowLeft') {
+      targetIndex = (activeIndex - 1 + tabCount) % tabCount;
+    } else if (e.key === 'Home') {
+      targetIndex = 0;
+    } else if (e.key === 'End') {
+      targetIndex = tabCount - 1;
+    } else {
+      return;
+    }
+
+    e.preventDefault();
+    const nextItem = DOCK_ITEMS[targetIndex];
+    if (nextItem) {
+      onSelectPage(nextItem.id);
+      tabButtonRefs.current[targetIndex]?.focus();
+    }
+  };
+
+  const useSvgFilter = Boolean(svgRefractionEnabled && barMapUrl && lensMapUrl);
+
+  const barBackdropStyle: React.CSSProperties | undefined = useSvgFilter
+    ? {
+        backdropFilter: `url(#${barFilterId})`,
+        WebkitBackdropFilter: `url(#${barFilterId})`,
+      }
+    : undefined;
+
+  const lensBackdropStyle: React.CSSProperties = {
+    width: `${tabWidth}px`,
+    height: `${lensHeight}px`,
+    top: `${LENS_INSET_Y}px`,
+    ...(useSvgFilter
+      ? {
+          backdropFilter: `url(#${isLifted ? lensLiftFilterId : lensRestFilterId})`,
+          WebkitBackdropFilter: `url(#${isLifted ? lensLiftFilterId : lensRestFilterId})`,
+        }
+      : {}),
   };
 
   return (
-    <div
-      aria-hidden={hidden}
-      className={`w-full flex items-center justify-center z-30 pt-2.5 shrink-0 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-        hidden
-          ? 'translate-y-[150%] opacity-0 pointer-events-none'
-          : dimmed
-          ? 'opacity-10 hover:opacity-95 translate-y-1.5 scale-[0.98]'
-          : 'opacity-100 translate-y-0 scale-100'
-      }`}
-    >
-      <nav
-        ref={dockRef}
-        aria-label="Primary pages"
-        onPointerMove={handlePointerMove}
-        onPointerLeave={handlePointerLeave}
-        className="liquid-glass-dock liquid-glass-refract max-w-full h-[56px] p-1 rounded-full inline-flex items-center gap-0.5 relative isolate overflow-hidden"
-      >
-        {/* Curved Optical Liquid Droplet Highlight */}
-        <span
+    <>
+      {/* Dynamic SDF SVG filters for Chromium backdrop-filter refraction */}
+      {useSvgFilter && barMapUrl && lensMapUrl && (
+        <svg
           aria-hidden="true"
-          className="liquid-dock-lens"
+          focusable="false"
           style={{
-            transform: `translate3d(${lensStyle.x}px, 0, 0)`,
-            width: `${lensStyle.width}px`,
-            opacity: lensStyle.visible ? 1 : 0,
+            position: 'fixed',
+            width: 0,
+            height: 0,
+            pointerEvents: 'none',
+            opacity: 0,
           }}
-        />
-
-        {items.map((item) => {
-          const Icon = item.icon;
-          const isActive = activePage === item.id;
-          const isHovered = hoveredId === item.id;
-
-          return (
-            <button
-              key={item.id}
-              ref={(el) => {
-                buttonRefs.current[item.id] = el;
-              }}
-              type="button"
-              tabIndex={hidden ? -1 : 0}
-              onClick={() => handlePress(item.id)}
-              onPointerEnter={() => setHoveredId(item.id)}
-              onFocus={() => setHoveredId(item.id)}
-              onBlur={() => setHoveredId(null)}
-              aria-label={item.ariaLabel}
-              aria-current={isActive ? 'page' : undefined}
-              className={`glass-press relative z-10 h-[48px] min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center gap-1.5 cursor-pointer select-none whitespace-nowrap transition-all duration-300 ease-[cubic-bezier(0.22,1.18,0.36,1)] ${
-                isActive ? 'px-3.5 sm:px-4' : 'px-2.5 sm:px-3'
-              }`}
-              style={{
-                color: isActive
-                  ? 'var(--text-primary)'
-                  : isHovered
-                  ? 'rgba(255, 255, 255, 0.88)'
-                  : 'var(--text-secondary)',
-              }}
+        >
+          <defs>
+            {/* 1. Outer bar filter (scale=20) */}
+            <filter
+              id={barFilterId}
+              x="0"
+              y="0"
+              width={barWidth}
+              height={barHeight}
+              filterUnits="userSpaceOnUse"
+              colorInterpolationFilters="sRGB"
             >
-              <span className="relative flex items-center justify-center shrink-0">
-                <Icon className="w-[20px] h-[20px] stroke-[1.75]" />
-                {item.badgeCount && item.badgeCount > 0 ? (
-                  <span
-                    aria-hidden="true"
-                    className="absolute -top-1 -right-1 w-2 h-2 rounded-full"
-                    style={{
-                      backgroundColor: 'var(--accent)',
-                      boxShadow: '0 0 8px var(--glow)',
-                    }}
-                  />
-                ) : null}
-              </span>
+              <feGaussianBlur in="SourceGraphic" stdDeviation="2.4" result="blurred" />
+              <feImage
+                href={barMapUrl}
+                x="0"
+                y="0"
+                width={barWidth}
+                height={barHeight}
+                preserveAspectRatio="none"
+                result="dispMap"
+              />
+              <feDisplacementMap
+                in="blurred"
+                in2="dispMap"
+                scale="20"
+                xChannelSelector="R"
+                yChannelSelector="G"
+                result="refracted"
+              />
+              <feColorMatrix in="refracted" type="saturate" values="1.65" />
+            </filter>
 
-              {isActive && (
-                <span className="text-[12px] font-medium tracking-[-0.01em] animate-in fade-in duration-200">
-                  {item.label}
-                </span>
-              )}
-            </button>
-          );
-        })}
+            {/* 2. Resting selection lens filter (scale=40) */}
+            <filter
+              id={lensRestFilterId}
+              x="0"
+              y="0"
+              width={Math.round(tabWidth)}
+              height={lensHeight}
+              filterUnits="userSpaceOnUse"
+              colorInterpolationFilters="sRGB"
+            >
+              <feGaussianBlur in="SourceGraphic" stdDeviation="1.4" result="blurred" />
+              <feImage
+                href={lensMapUrl}
+                x="0"
+                y="0"
+                width={Math.round(tabWidth)}
+                height={lensHeight}
+                preserveAspectRatio="none"
+                result="dispMap"
+              />
+              <feDisplacementMap
+                in="blurred"
+                in2="dispMap"
+                scale="40"
+                xChannelSelector="R"
+                yChannelSelector="G"
+                result="refracted"
+              />
+              <feColorMatrix in="refracted" type="saturate" values="1.8" />
+            </filter>
+
+            {/* 3. Lifted selection lens filter (scale=44) */}
+            <filter
+              id={lensLiftFilterId}
+              x="0"
+              y="0"
+              width={Math.round(tabWidth)}
+              height={lensHeight}
+              filterUnits="userSpaceOnUse"
+              colorInterpolationFilters="sRGB"
+            >
+              <feGaussianBlur in="SourceGraphic" stdDeviation="1.2" result="blurred" />
+              <feImage
+                href={lensMapUrl}
+                x="0"
+                y="0"
+                width={Math.round(tabWidth)}
+                height={lensHeight}
+                preserveAspectRatio="none"
+                result="dispMap"
+              />
+              <feDisplacementMap
+                in="blurred"
+                in2="dispMap"
+                scale="44"
+                xChannelSelector="R"
+                yChannelSelector="G"
+                result="refracted"
+              />
+              <feColorMatrix in="refracted" type="saturate" values="1.9" />
+            </filter>
+          </defs>
+        </svg>
+      )}
+
+      {/* Floating capsule tab bar — scale-aware height and safe-area clearance */}
+      <nav
+        aria-label="Primary navigation"
+        className={`fixed left-3 right-3 sm:left-4 sm:right-4 z-40 mx-auto max-w-[520px] select-none transition-opacity duration-300 ${
+          isFadedOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
+        }`}
+        style={{
+          bottom: 'var(--dock-bottom, calc(18px + env(safe-area-inset-bottom, 0px)))',
+        }}
+      >
+        <div
+          ref={barRef}
+          role="tablist"
+          aria-orientation="horizontal"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={(e) => finishPointerInteraction(e, false)}
+          onPointerCancel={(e) => finishPointerInteraction(e, true)}
+          onKeyDown={handleKeyDown}
+          className={`lg-tab-bar rounded-full touch-none cursor-grab active:cursor-grabbing ${
+            useSvgFilter ? '' : 'lg-tab-bar-frosted'
+          }`}
+          style={{
+            height: 'var(--dock-height, 64px)',
+            paddingLeft: `${INNER_PADDING_X}px`,
+            paddingRight: `${INNER_PADDING_X}px`,
+            transform: minimized
+              ? 'translate3d(0, 8px, 0) scale(0.9)'
+              : 'translate3d(0, 0, 0) scale(1)',
+            ...barBackdropStyle,
+          }}
+        >
+          {/* Floating Liquid Glass selection lens */}
+          <div
+            ref={lensRef}
+            aria-hidden="true"
+            className={`lg-tab-lens ${useSvgFilter ? '' : 'lg-tab-lens-frosted'}`}
+            style={{
+              ...lensBackdropStyle,
+              opacity: activePage ? 1 : 0,
+            }}
+          />
+
+          {/* 6 tab destinations */}
+          <div className="relative z-10 grid h-full grid-cols-6 items-center">
+            {DOCK_ITEMS.map(({ id, label, Icon }, index) => {
+              const isActive = activePage === id;
+              const showUnread = id === 'notes' && showUnreadDot && !isActive;
+
+              return (
+                <button
+                  key={id}
+                  ref={(node) => {
+                    tabButtonRefs.current[index] = node;
+                  }}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  tabIndex={isActive || (!activePage && index === 0) ? 0 : -1}
+                  onClick={(e) => {
+                    // Pointer-up handles mouse/touch drag & tap; keyboard clicks still work here
+                    if (e.detail === 0) {
+                      onSelectPage(id);
+                    }
+                  }}
+                  className="relative flex h-full min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-full focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                  style={{
+                    color: isActive ? 'var(--accent)' : 'rgba(255, 255, 255, 0.72)',
+                  }}
+                >
+                  <span
+                    className="relative flex items-center justify-center transition-transform duration-150"
+                    style={{
+                      transform: isActive ? 'scale(1.06)' : 'scale(1)',
+                    }}
+                  >
+                    <Icon className="h-[20px] w-[20px] sm:h-[22px] sm:w-[22px]" strokeWidth={1.6} />
+                    {showUnread && (
+                      <span
+                        className="absolute -right-1 -top-0.5 h-2 w-2 rounded-full bg-[var(--accent)]"
+                        aria-label="Unread notes"
+                      />
+                    )}
+                  </span>
+                  <span
+                    className="text-[11px] sm:text-[12px] font-medium leading-none tracking-[-0.01em] transition-opacity duration-200"
+                    style={{
+                      opacity: minimized ? 0 : isActive ? 1 : 0.78,
+                    }}
+                  >
+                    {label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </nav>
-    </div>
+    </>
   );
 };

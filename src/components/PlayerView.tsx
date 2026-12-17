@@ -12,6 +12,7 @@ import React, {
   lazy,
   Suspense,
 } from 'react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
   UserIdentity,
   SessionState,
@@ -65,6 +66,7 @@ import { UpNextQueueSheet } from './player/UpNextQueueSheet.js';
 import { GestureHintsOverlay } from './player/GestureHintsOverlay.js';
 import { FloatingLiquidDock, DockActionId } from './FloatingLiquidDock.js';
 import { LiquidGlassPage } from './ui/LiquidGlassPage.js';
+import { OriginPageTransition, SkeletonList } from './ui/MotionPrimitives.js';
 import { DrawingStroke, LiveCursor, ActiveStrokeUpdate } from '../lib/drawing-types.js';
 import type { SharedNote } from '../lib/shared-notes.js';
 import { FloatingHearts } from './FloatingHearts.js';
@@ -218,15 +220,24 @@ function readPageFromHash(): ActivePageId {
   return VALID_PAGES.has(raw) ? (raw as ActivePageId) : 'player';
 }
 
+const PAGE_ORDER: Record<ActivePageId, number> = {
+  player: 0,
+  library: 1,
+  canvas: 2,
+  notes: 3,
+  mood: 4,
+  names: 5,
+  together: 6,
+};
+
 const PageSkeleton: React.FC = () => (
-  <div className="liquid-glass rounded-[32px] p-6 flex-1 flex flex-col gap-4" aria-hidden="true">
-    <div className="h-6 w-36 skeleton-bar" />
-    <div className="h-4 w-56 skeleton-bar" />
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-      {[0, 1, 2, 3].map((i) => (
-        <div key={i} className="h-16 rounded-[18px] skeleton-bar" />
-      ))}
+  <div className="mx-auto flex w-full max-w-[780px] flex-1 flex-col gap-6 px-6 pt-7" aria-hidden="true">
+    <div className="space-y-2">
+      <div className="skeleton-shimmer h-9 w-40 rounded-[12px] bg-white/8" />
+      <div className="skeleton-shimmer h-4 w-56 rounded-[12px] bg-white/5" />
     </div>
+    <div className="h-[1px] w-full bg-white/8" />
+    <SkeletonList rows={5} />
   </div>
 );
 
@@ -331,6 +342,7 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const partnerPronoun = partnerIdentity === 'HER' ? 'She' : 'He';
 
   const [activePage, setActivePage] = useState<ActivePageId>(() => readPageFromHash());
+  const [navDirection, setNavDirection] = useState<-1 | 0 | 1>(0);
   const [showQueueSheet, setShowQueueSheet] = useState<boolean>(false);
   const [isBrowserOnline, setIsBrowserOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -347,9 +359,37 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     };
   }, []);
 
+  const [isDockMinimized, setIsDockMinimized] = useState<boolean>(false);
+  const lastScrollTopRef = useRef<number>(0);
+
+  const handlePageScrollCapture = useCallback((e: React.UIEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (!target || typeof target.scrollTop !== 'number') return;
+    const top = target.scrollTop;
+    const delta = top - lastScrollTopRef.current;
+    lastScrollTopRef.current = top;
+
+    if (top < 40) {
+      setIsDockMinimized(false);
+    } else if (delta > 6 && top > 80) {
+      setIsDockMinimized(true);
+    } else if (delta < -6) {
+      setIsDockMinimized(false);
+    }
+  }, []);
+
   const navigateToPage = useCallback((page: ActivePageId) => {
     setIsFocusMode(false);
-    setActivePage(page);
+    setIsDockMinimized(false);
+    lastScrollTopRef.current = 0;
+    setActivePage((prev) => {
+      if (prev === page) {
+        setNavDirection(0);
+      } else {
+        setNavDirection(PAGE_ORDER[page] >= PAGE_ORDER[prev] ? 1 : -1);
+      }
+      return page;
+    });
     if (typeof window !== 'undefined') {
       const targetHash = `#/${page}`;
       if (window.location.hash !== targetHash) {
@@ -361,7 +401,11 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const syncFromHash = () => {
-      setActivePage(readPageFromHash());
+      setActivePage((prev) => {
+        const next = readPageFromHash();
+        setNavDirection(PAGE_ORDER[next] >= PAGE_ORDER[prev] ? 1 : -1);
+        return next;
+      });
     };
     window.addEventListener('hashchange', syncFromHash);
     window.addEventListener('popstate', syncFromHash);
@@ -389,8 +433,6 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const partnerToastTimerRef = useRef<number | null>(null);
   const lastLocalMutationAtRef = useRef<number>(0);
   const prevSessionRef = useRef<{ playing: boolean; trackId: string; rev: number } | null>(null);
-
-  const [playRipple, setPlayRipple] = useState<{ id: number; x: number; y: number } | null>(null);
 
   const showToast = useCallback((message: string) => {
     setPartnerToast(message);
@@ -607,15 +649,8 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
     }
   };
 
-  const handlePlayPause = (e?: React.MouseEvent<HTMLButtonElement>) => {
+  const handlePlayPause = () => {
     lastLocalMutationAtRef.current = Date.now();
-
-    if (e && activePage === 'player') {
-      const rect = e.currentTarget.getBoundingClientRect();
-      const x = e.clientX ? e.clientX - rect.left : rect.width / 2;
-      const y = e.clientY ? e.clientY - rect.top : rect.height / 2;
-      setPlayRipple({ id: Date.now(), x, y });
-    }
 
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       try {
@@ -811,17 +846,17 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
                 onClick={handleSaveMoment}
                 disabled={keepsakeStatus === 'saving'}
                 aria-label="Save drawing and song as keepsake postcard"
-                className="liquid-glass-inner glass-press min-h-[40px] px-3.5 py-2 rounded-full flex items-center gap-1.5 text-[12px] font-medium text-white/90 whitespace-nowrap cursor-pointer disabled:opacity-60"
+                className="surface-control glass-press min-h-[40px] px-3.5 py-2 rounded-full flex items-center gap-1.5 text-[13px] font-medium text-white whitespace-nowrap cursor-pointer disabled:opacity-60"
               >
                 {keepsakeStatus === 'saved' ? (
                   <>
-                    <Check className="w-3.5 h-3.5 stroke-[2]" style={{ color: 'var(--accent)' }} />
+                    <Check className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.6} />
                     <span>Saved</span>
                   </>
                 ) : (
                   <>
-                    <Download className="w-3.5 h-3.5 stroke-[1.75]" style={{ color: 'var(--accent)' }} />
-                    <span>{keepsakeStatus === 'saving' ? 'Saving…' : 'Save Moment'}</span>
+                    <Download className="w-3.5 h-3.5 text-[var(--accent)]" strokeWidth={1.6} />
+                    <span>{keepsakeStatus === 'saving' ? 'Saving…' : 'Save moment'}</span>
                   </>
                 )}
               </button>
@@ -925,422 +960,482 @@ export const PlayerView: React.FC<PlayerViewProps> = ({
   const showOfflinePill = !isBrowserOnline || connectionState === 'reconnecting' || connectionState === 'error';
 
   return (
-    <div
-      onClick={!isAudioUnlocked ? onUnlockAudio : undefined}
-      className="relative min-h-[100dvh] h-[100dvh] w-full overflow-hidden select-none text-white/92"
-    >
-      {/* Full-Bleed Crossfading Atmospheric Album Art Backdrop */}
-      <AmbientArtBackdrop
-        trackId={track.id}
-        albumArtUrl={track.albumArtUrl}
-        backdrop={albumBackdrop}
-        ambientAtmosphere={ambientAtmosphere}
-        isPlaying={isPlaying}
-      />
+    <LayoutGroup>
+      <div
+        onClick={!isAudioUnlocked ? onUnlockAudio : undefined}
+        className="relative h-[100dvh] min-h-[100dvh] w-full overflow-hidden select-none bg-[#09090B] text-white"
+      >
+        {/* Quiet album-art color wash on Listen page only */}
+        <AmbientArtBackdrop
+          trackId={track.id}
+          albumArtUrl={track.albumArtUrl}
+          backdrop={albumBackdrop}
+          ambientAtmosphere={ambientAtmosphere}
+          isPlaying={isPlaying}
+          showWash={activePage === 'player'}
+        />
 
-      {/* Once-per-session quiet <1.2s launch moment */}
-      <LaunchOverlay />
+        {/* Once-per-session quiet launch moment */}
+        <LaunchOverlay />
 
-      {/* One-time gesture hints overlay */}
-      {activePage === 'player' && !isSettingsOpen && <GestureHintsOverlay />}
+        {/* One-time gesture hints overlay */}
+        {activePage === 'player' && !isSettingsOpen && <GestureHintsOverlay />}
 
-      {/* Subtle floating hearts */}
-      <FloatingHearts incomingHeart={incomingHeart || localHeartReaction} />
+        {/* Floating hearts on heart reaction */}
+        <FloatingHearts incomingHeart={incomingHeart || localHeartReaction} />
 
-      {/* Live Tactile Heartbeat Overlay when partner holds Heart */}
-      {partnerHeartbeat.active && (
-        <div className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center bg-black/68 animate-in fade-in duration-300">
-          <div className="liquid-glass-sheet flex flex-col items-center gap-4 px-8 py-7 rounded-[32px]">
-            <Heart
-              className={`w-11 h-11 stroke-[1.5] transition-transform duration-200 ${
-                heartbeatBeatVisual ? 'scale-125' : 'scale-100'
-              }`}
-              style={{ color: 'var(--accent)', fill: 'var(--accent)' }}
-            />
-            <div className="text-center">
-              <div className="type-title text-[18px]">
-                {partnerHeartbeat.sender === 'HER' ? `${herDisplayName}’s` : `${sakshamDisplayName}’s`} pulse
+        {/* Live Tactile Heartbeat Overlay when partner holds Heart */}
+        {partnerHeartbeat.active && (
+          <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/72">
+            <div className="lg-sheet flex flex-col items-center gap-4 rounded-[20px] px-8 py-7">
+              <Heart
+                className={`h-11 w-11 transition-transform duration-200 ${
+                  heartbeatBeatVisual ? 'scale-120' : 'scale-100'
+                }`}
+                strokeWidth={1.6}
+                style={{ color: 'var(--accent)', fill: 'var(--accent)' }}
+              />
+              <div className="text-center">
+                <div className="type-title">
+                  {partnerHeartbeat.sender === 'HER' ? `${herDisplayName}’s` : `${sakshamDisplayName}’s`} pulse
+                </div>
+                <p className="type-caption mt-1">Hold close to feel the beat</p>
               </div>
-              <p className="type-caption mt-1">Hold close to feel the beat</p>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Sender Heartbeat Indicator */}
-      {isHoldingHeartbeat && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none liquid-glass rounded-full px-4 py-2 text-[12px] font-medium text-white/92">
-          Sending pulse to {partnerDisplayName}
-        </div>
-      )}
-
-      {/* Persistent App Shell */}
-      <div className="relative z-10 h-full w-full max-w-[920px] mx-auto px-4 sm:px-6 lg:px-8 pt-safe pb-safe flex flex-col">
-        {/* 1. Persistent Liquid Glass Presence Header */}
-        <div className="w-full max-w-[820px] mx-auto shrink-0 pt-1 pb-2 enter-quiet">
-          <PresenceHeader
-            partnerIsConnected={partnerIsConnected}
-            partnerDisplayName={partnerDisplayName}
-            partnerLastActiveLabel={partnerLastActiveLabel}
-            partnerHeartPulse={partnerHeartPulse}
-            partnerToast={partnerToast}
-            showBackButton={activePage !== 'player'}
-            isFocusMode={activePage === 'player' && isFocusMode}
-            onBack={() => navigateToPage('player')}
-            onPressPresence={handlePressPresence}
-            onOpenSettings={onOpenSettings}
-          />
-        </div>
-
-        {/* Honest Status Banners: Offline/Reconnecting, Interruption Resume, Notice, Audio Unlock */}
-        {(showOfflinePill || wasInterrupted || notice || !isAudioUnlocked) && (
-          <div className="w-full max-w-[440px] mx-auto space-y-2 pb-2 shrink-0">
-            {showOfflinePill && (
-              <div
-                role="status"
-                className="w-full px-4 py-2 rounded-full liquid-glass text-[12px] text-amber-200/90 flex items-center justify-center gap-2"
-              >
-                <WifiOff className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {!isBrowserOnline
-                    ? 'You are offline — waiting for connection…'
-                    : 'Reconnecting to your room…'}
-                </span>
-              </div>
-            )}
-
-            {wasInterrupted && (
-              <button
-                type="button"
-                onClick={onResumeInterrupted}
-                className="glass-press w-full py-2.5 px-4 rounded-full liquid-glass liquid-glass-refract text-[12px] font-medium text-white/94 flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" style={{ color: 'var(--accent)' }} />
-                <span>Audio paused by phone — Tap to resume in sync</span>
-              </button>
-            )}
-
-            {notice && (
-              <button
-                type="button"
-                role="alert"
-                onClick={onClearNotice}
-                className="w-full px-4 py-2.5 rounded-full liquid-glass liquid-glass-refract text-[12px] text-white/86 flex items-center justify-between gap-2 cursor-pointer"
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <AlertCircle className="w-3.5 h-3.5 stroke-[1.75] shrink-0" />
-                  <span className="truncate">{notice.message}</span>
-                </span>
-                <span className="text-[11px] text-white/50 shrink-0">Dismiss</span>
-              </button>
-            )}
-
-            {!isAudioUnlocked && !wasInterrupted && (
-              <button
-                type="button"
-                onClick={onUnlockAudio}
-                className="glass-press w-full py-2.5 px-4 rounded-full liquid-glass liquid-glass-refract text-[12px] font-medium text-white/92 flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" style={{ color: 'var(--accent)' }} />
-                <span>Tap anywhere to enable synced audio</span>
-              </button>
-            )}
           </div>
         )}
 
-        {/* 2. Dedicated Page Viewport */}
-        {activePage === 'player' ? (
-          <main
-            key="page-player"
-            onClick={isFocusMode ? () => setIsFocusMode(false) : undefined}
-            className="page-transition-in flex-1 min-h-0 w-full max-w-[412px] mx-auto flex flex-col justify-center items-center py-2"
+        {/* Sender Heartbeat Indicator */}
+        {isHoldingHeartbeat && (
+          <div className="surface-elevated pointer-events-none fixed left-1/2 top-20 z-50 -translate-x-1/2 rounded-full px-4 py-2 text-[13px] font-medium text-white">
+            Sending pulse to {partnerDisplayName}
+          </div>
+        )}
+
+        {/* Persistent App Shell */}
+        <div
+          className="relative z-10 mx-auto flex h-full w-full max-w-[920px] flex-col"
+          style={{ paddingTop: 'max(8px, env(safe-area-inset-top, 0px))' }}
+        >
+          {/* 1. Persistent Presence Header */}
+          <div className="mx-auto w-full max-w-[780px] shrink-0 px-5 sm:px-6 pb-2 pt-1">
+            <PresenceHeader
+              partnerIsConnected={partnerIsConnected}
+              partnerDisplayName={partnerDisplayName}
+              partnerLastActiveLabel={partnerLastActiveLabel}
+              partnerHeartPulse={partnerHeartPulse}
+              partnerToast={partnerToast}
+              showBackButton={activePage !== 'player'}
+              isFocusMode={activePage === 'player' && isFocusMode}
+              onBack={() => navigateToPage('player')}
+              onPressPresence={handlePressPresence}
+              onOpenSettings={onOpenSettings}
+            />
+          </div>
+
+          {/* Honest Status Banners */}
+          {(showOfflinePill || wasInterrupted || notice || !isAudioUnlocked) && (
+            <div className="mx-auto w-full max-w-[440px] shrink-0 space-y-2 px-5 sm:px-6 pb-2">
+              {showOfflinePill && (
+                <div
+                  role="status"
+                  className="surface-flat flex w-full items-center justify-center gap-2 rounded-full px-4 py-2 text-[13px] text-amber-200/90"
+                >
+                  <WifiOff className="h-4 w-4 shrink-0" strokeWidth={1.6} />
+                  <span>
+                    {!isBrowserOnline
+                      ? 'You are offline — waiting for connection…'
+                      : 'Reconnecting to your room…'}
+                  </span>
+                </div>
+              )}
+
+              {wasInterrupted && (
+                <button
+                  type="button"
+                  onClick={onResumeInterrupted}
+                  className="surface-elevated glass-press flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-white"
+                >
+                  <Play className="h-4 w-4 fill-current" strokeWidth={1.6} style={{ color: 'var(--accent)' }} />
+                  <span>Audio paused by phone — tap to resume in sync</span>
+                </button>
+              )}
+
+              {notice && (
+                <button
+                  type="button"
+                  role="alert"
+                  onClick={onClearNotice}
+                  className="surface-flat flex min-h-[44px] w-full cursor-pointer items-center justify-between gap-2 rounded-full px-4 py-2.5 text-[13px] text-white/90"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.6} />
+                    <span className="truncate">{notice.message}</span>
+                  </span>
+                  <span className="shrink-0 text-[13px] text-white/50">Dismiss</span>
+                </button>
+              )}
+
+              {!isAudioUnlocked && !wasInterrupted && (
+                <button
+                  type="button"
+                  onClick={onUnlockAudio}
+                  className="surface-elevated glass-press flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-medium text-white"
+                >
+                  <Play className="h-4 w-4 fill-current" strokeWidth={1.6} style={{ color: 'var(--accent)' }} />
+                  <span>Tap anywhere to enable synced audio</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* 2. Dedicated Page Viewport with Origin-Aware Smooth Transitions */}
+          <OriginPageTransition
+            pageKey={activePage}
+            direction={navDirection}
+            className="flex flex-1 min-h-0 w-full flex-col"
           >
-            {/* Album Art with Tactile Swipe & Double-Tap Heart Gestures */}
-            <div className="w-full">
-              <AlbumArtworkStage
-                trackId={track.id}
-                albumArtUrl={track.albumArtUrl}
+            {activePage === 'player' ? (
+              <main
+                key="page-player"
+                onClick={isFocusMode ? () => setIsFocusMode(false) : undefined}
+                className="no-scrollbar mx-auto flex w-full max-w-[430px] flex-1 min-h-0 flex-col overflow-y-auto overscroll-contain px-6"
+                style={{
+                  paddingBottom: 'calc(var(--dock-bottom, 18px) + var(--dock-height, 64px) + 18px)',
+                }}
+              >
+                <div className="my-auto flex w-full flex-col items-center py-2 sm:py-4">
+                  {/* Hero Album Cover */}
+                  <div className="w-full py-1">
+                    <AlbumArtworkStage
+                      trackId={track.id}
+                      albumArtUrl={track.albumArtUrl}
+                      title={track.title}
+                      artist={track.artist}
+                      isPlaying={isPlaying}
+                      visualizer={visualizer}
+                      isFocusMode={isFocusMode}
+                      onToggleFocusMode={() => setIsFocusMode((prev) => !prev)}
+                      onSwipeNext={handleSwipeNextTrack}
+                      onSwipePrev={handleSwipePrevTrack}
+                      nextTrackTitle={nextTrack.title}
+                      prevTrackTitle={prevTrack.title}
+                      onDoubleTapHeart={handleHeartReaction}
+                      dedicatedNote={dedicatedNote}
+                      dedicatedAuthorName={dedicatedAuthorName}
+                    />
+                  </div>
+
+                  {/* Track Title, Artist, Save-to-Likes & Heart Reaction/Heartbeat */}
+                  <div
+                    key={track.id}
+                    className="animate-change-flash mt-5 sm:mt-7 flex w-full items-center justify-between gap-3 rounded-[12px] px-1 py-0.5"
+                  >
+                    <div className="min-w-0 flex-1 text-left">
+                      <OverflowMarqueeText
+                        as="h1"
+                        text={track.title}
+                        className="type-title text-[20px] sm:text-[24px]"
+                      />
+                      <div className="mt-1 flex items-center gap-2">
+                        <OverflowMarqueeText
+                          as="p"
+                          text={track.artist}
+                          className="text-[14px] sm:text-[15px] font-normal"
+                          style={{ color: 'var(--text-secondary)' }}
+                        />
+                        {currentLikedByMe && currentLikedByPartner && (
+                          <motion.span
+                            initial={{ scale: 0.8, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            transition={{ type: 'spring', stiffness: 420, damping: 26 }}
+                            className="shrink-0 rounded-full border border-white/10 bg-white/6 px-2.5 py-0.5 text-[12px] font-medium text-white/85"
+                          >
+                            Both
+                          </motion.span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div
+                      className={`flex shrink-0 items-center gap-1 transition-[transform,opacity] duration-200 ${
+                        isFocusMode ? 'pointer-events-none opacity-10' : 'opacity-100'
+                      }`}
+                    >
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.86 }}
+                        onClick={handleToggleCurrentLike}
+                        aria-pressed={currentLikedByMe}
+                        aria-label={currentLikedByMe ? 'Remove from your liked songs' : 'Save to your liked songs'}
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full hover:bg-white/6"
+                      >
+                        <motion.span
+                          animate={currentLikedByMe ? { scale: [1, 1.24, 1] } : { scale: 1 }}
+                          transition={{ type: 'spring', stiffness: 450, damping: 22 }}
+                        >
+                          <Bookmark
+                            className="h-5 w-5 transition-colors duration-150"
+                            strokeWidth={1.6}
+                            style={{
+                              color: currentLikedByMe ? 'var(--accent)' : 'var(--text-secondary)',
+                              fill: currentLikedByMe ? 'var(--accent)' : 'transparent',
+                            }}
+                          />
+                        </motion.span>
+                      </motion.button>
+
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.86 }}
+                        onPointerDown={handlePointerDownHeart}
+                        onPointerUp={handlePointerUpOrCancelHeart}
+                        onPointerCancel={handlePointerUpOrCancelHeart}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          return false;
+                        }}
+                        style={{
+                          WebkitTouchCallout: 'none',
+                          WebkitUserSelect: 'none',
+                          userSelect: 'none',
+                          touchAction: 'none',
+                        }}
+                        aria-label="Tap to love song, hold to share live heartbeat"
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-white/6"
+                      >
+                        <motion.span
+                          animate={
+                            isHoldingHeartbeat
+                              ? { scale: 1.26 }
+                              : isHeartBeating
+                              ? { scale: [1, 1.35, 0.94, 1.08, 1] }
+                              : { scale: 1 }
+                          }
+                          transition={{ type: 'spring', stiffness: 420, damping: 20 }}
+                        >
+                          <Heart
+                            className="h-5 w-5 transition-colors duration-150"
+                            strokeWidth={1.6}
+                            style={{
+                              color:
+                                isHoldingHeartbeat || isHeartBeating || isFavorite
+                                  ? 'var(--accent)'
+                                  : 'var(--text-secondary)',
+                              fill:
+                                isHoldingHeartbeat || isHeartBeating || isFavorite
+                                  ? 'var(--accent)'
+                                  : 'transparent',
+                            }}
+                          />
+                        </motion.span>
+                      </motion.button>
+                    </div>
+                  </div>
+
+                  {/* Scrubber */}
+                  <div
+                    className={`mt-4 sm:mt-5 w-full transition-[transform,opacity] duration-200 ${
+                      isFocusMode
+                        ? 'pointer-events-none scale-[0.98] opacity-10'
+                        : 'scale-100 opacity-100'
+                    }`}
+                  >
+                    <TrackProgressBar
+                      currentPositionMs={currentPositionMs}
+                      durationMs={durationMs}
+                      onSeek={handleSeekTo}
+                    />
+                  </div>
+
+                  {/* Primary Transport Controls */}
+                  <div
+                    className={`mt-4 sm:mt-5 flex w-full flex-col items-center gap-3.5 sm:gap-4 transition-[transform,opacity] duration-200 ${
+                      isFocusMode
+                        ? 'pointer-events-none scale-[0.98] opacity-10'
+                        : 'scale-100 opacity-100'
+                    }`}
+                  >
+                    <div className="flex w-full max-w-[330px] items-center justify-between gap-2">
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.88 }}
+                        onClick={handleSwipePrevTrack}
+                        aria-label="Previous track"
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white/75 hover:bg-white/6 hover:text-white"
+                      >
+                        <SkipBack className="h-6 w-6" strokeWidth={1.6} />
+                      </motion.button>
+
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.88 }}
+                        onClick={() => handleSeekRelative(-10)}
+                        aria-label="Seek back 10 seconds"
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white/75 hover:bg-white/6 hover:text-white"
+                      >
+                        <RotateCcw className="h-5 w-5" strokeWidth={1.6} />
+                      </motion.button>
+
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.03 }}
+                        whileTap={{ scale: 0.9, scaleX: 1.04, scaleY: 0.92 }}
+                        transition={{ type: 'spring', stiffness: 460, damping: 26 }}
+                        onClick={handlePlayPause}
+                        aria-label={isPlaying ? 'Pause' : 'Play'}
+                        className="relative flex h-16 w-16 min-h-[64px] min-w-[64px] cursor-pointer items-center justify-center rounded-full bg-white text-[#09090B] hover:bg-white/92"
+                      >
+                        <AnimatePresence mode="wait" initial={false}>
+                          {isPlaying ? (
+                            <motion.span
+                              key="listen-pause"
+                              initial={{ opacity: 0, scale: 0.72 }}
+                              animate={{ opacity: 1, scale: 1 }}
+                              exit={{ opacity: 0, scale: 0.72 }}
+                              transition={{ duration: 0.14 }}
+                              className="flex items-center justify-center"
+                            >
+                              <Pause className="h-6 w-6 fill-current" strokeWidth={1.6} />
+                            </motion.span>
+                          ) : (
+                            <motion.span
+                              key="listen-play"
+                              initial={{ opacity: 0, scale: 0.72 }}
+                              animate={{ opacity: 1, scale: 1 }}
+                              exit={{ opacity: 0, scale: 0.72 }}
+                              transition={{ duration: 0.14 }}
+                              className="flex items-center justify-center"
+                            >
+                              <Play className="h-6 w-6 translate-x-[1.5px] fill-current" strokeWidth={1.6} />
+                            </motion.span>
+                          )}
+                        </AnimatePresence>
+                      </motion.button>
+
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.88 }}
+                        onClick={() => handleSeekRelative(10)}
+                        aria-label="Seek forward 10 seconds"
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white/75 hover:bg-white/6 hover:text-white"
+                      >
+                        <RotateCw className="h-5 w-5" strokeWidth={1.6} />
+                      </motion.button>
+
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.88 }}
+                        onClick={handleSwipeNextTrack}
+                        aria-label="Next track"
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white/75 hover:bg-white/6 hover:text-white"
+                      >
+                        <SkipForward className="h-6 w-6" strokeWidth={1.6} />
+                      </motion.button>
+                    </div>
+
+                    {/* Secondary Row: Shuffle · Volume · Repeat · Queue */}
+                    <div className="flex w-full items-center justify-center gap-4">
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.88 }}
+                        onClick={() => onChangePlaybackMode({ shuffle: !playbackMode.shuffle })}
+                        aria-pressed={playbackMode.shuffle}
+                        aria-label={`Shuffle ${playbackMode.shuffle ? 'on' : 'off'}`}
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full hover:bg-white/6"
+                        style={{
+                          color: playbackMode.shuffle ? 'var(--accent)' : 'var(--text-muted)',
+                        }}
+                      >
+                        <Shuffle className="h-5 w-5" strokeWidth={1.6} />
+                      </motion.button>
+
+                      <VolumePillControl
+                        volume={volume}
+                        onChange={onVolumeChange}
+                        dimmed={isFocusMode}
+                      />
+
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.88 }}
+                        onClick={cycleRepeatMode}
+                        aria-label={`Repeat: ${playbackMode.repeat}`}
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full hover:bg-white/6"
+                        style={{
+                          color: playbackMode.repeat !== 'off' ? 'var(--accent)' : 'var(--text-muted)',
+                        }}
+                      >
+                        {playbackMode.repeat === 'one' ? (
+                          <Repeat1 className="h-5 w-5" strokeWidth={1.6} />
+                        ) : (
+                          <Repeat className="h-5 w-5" strokeWidth={1.6} />
+                        )}
+                      </motion.button>
+
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.88 }}
+                        onClick={() => setShowQueueSheet(true)}
+                        aria-label="Open up next queue"
+                        className="flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white/62 hover:bg-white/6 hover:text-white"
+                      >
+                        <ListMusic className="h-5 w-5" strokeWidth={1.6} />
+                      </motion.button>
+                    </div>
+                  </div>
+                </div>
+              </main>
+            ) : (
+              <main
+                key={`page-${activePage}`}
+                onScrollCapture={handlePageScrollCapture}
+                className="flex w-full flex-1 min-h-0 flex-col"
+              >
+                <Suspense fallback={<PageSkeleton />}>{renderFeaturePage()}</Suspense>
+              </main>
+            )}
+          </OriginPageTransition>
+
+          {/* 3. Persistent Floating Blurred Mini-Player when on any separate feature page */}
+          <AnimatePresence>
+            {activePage !== 'player' && (
+              <MiniPlayerBar
                 title={track.title}
                 artist={track.artist}
+                albumArtUrl={track.albumArtUrl}
                 isPlaying={isPlaying}
-                visualizer={visualizer}
-                isFocusMode={isFocusMode}
-                onToggleFocusMode={() => setIsFocusMode((prev) => !prev)}
-                onSwipeNext={handleSwipeNextTrack}
-                onSwipePrev={handleSwipePrevTrack}
-                nextTrackTitle={nextTrack.title}
-                prevTrackTitle={prevTrack.title}
-                onDoubleTapHeart={handleHeartReaction}
-                dedicatedNote={dedicatedNote}
-                dedicatedAuthorName={dedicatedAuthorName}
-              />
-            </div>
-
-            {/* Editorial Title, Artist, Save-to-Likes Toggle & Existing Heart Reaction/Heartbeat Button */}
-            <div
-              key={track.id}
-              className="w-full mt-6 sm:mt-7 flex items-center justify-between gap-2.5 title-choreo-in"
-            >
-              <div className="min-w-0 flex-1 text-left">
-                <OverflowMarqueeText
-                  as="h1"
-                  text={track.title}
-                  className="type-display text-[26px] sm:text-[31px]"
-                />
-                <div className="mt-1 flex items-center gap-2">
-                  <OverflowMarqueeText
-                    as="p"
-                    text={track.artist}
-                    className="text-[13px] font-medium tracking-[0.01em]"
-                    style={{ color: 'var(--text-secondary)' }}
-                  />
-                  {currentLikedByMe && currentLikedByPartner && (
-                    <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-white/[0.08] text-white/75 shrink-0">
-                      Both
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div
-                className={`flex items-center gap-2 shrink-0 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                  isFocusMode ? 'opacity-10 pointer-events-none' : 'opacity-100'
-                }`}
-              >
-                {/* Save / Like toggle (distinct from Heart reaction/heartbeat) */}
-                <button
-                  type="button"
-                  onClick={handleToggleCurrentLike}
-                  aria-pressed={currentLikedByMe}
-                  aria-label={currentLikedByMe ? 'Remove from your liked songs' : 'Save to your liked songs'}
-                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full liquid-glass flex items-center justify-center glass-press cursor-pointer"
-                >
-                  <Bookmark
-                    className="w-[18px] h-[18px] stroke-[1.75] transition-colors duration-200"
-                    style={{
-                      color: currentLikedByMe ? 'var(--accent)' : 'var(--text-secondary)',
-                      fill: currentLikedByMe ? 'var(--accent)' : 'transparent',
-                    }}
-                  />
-                </button>
-
-                {/* Existing Heart reaction tap + hold-for-live-heartbeat button (preserved) */}
-                <button
-                  type="button"
-                  onPointerDown={handlePointerDownHeart}
-                  onPointerUp={handlePointerUpOrCancelHeart}
-                  onPointerCancel={handlePointerUpOrCancelHeart}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    return false;
-                  }}
-                  style={{
-                    WebkitTouchCallout: 'none',
-                    WebkitUserSelect: 'none',
-                    userSelect: 'none',
-                    touchAction: 'none',
-                  }}
-                  aria-label="Tap to love song, hold to share live heartbeat"
-                  className={`w-11 h-11 min-w-[44px] min-h-[44px] rounded-full liquid-glass liquid-glass-refract flex items-center justify-center shrink-0 glass-press cursor-pointer ${
-                    isHeartBeating ? 'animate-heartbeat-double' : ''
-                  }`}
-                >
-                  <Heart
-                    className="w-[19px] h-[19px] stroke-[1.75] transition-colors duration-200"
-                    style={{
-                      color:
-                        isHoldingHeartbeat || isHeartBeating || isFavorite
-                          ? 'var(--accent)'
-                          : 'var(--text-secondary)',
-                      fill:
-                        isHoldingHeartbeat || isHeartBeating || isFavorite
-                          ? 'var(--accent)'
-                          : 'transparent',
-                    }}
-                  />
-                </button>
-              </div>
-            </div>
-
-            {/* Hairline Progress Bar */}
-            <div
-              className={`w-full mt-4 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                isFocusMode
-                  ? 'opacity-10 scale-[0.98] pointer-events-none'
-                  : 'opacity-100 scale-100'
-              }`}
-            >
-              <TrackProgressBar
-                currentPositionMs={currentPositionMs}
+                positionMs={currentPositionMs}
                 durationMs={durationMs}
-                onSeek={handleSeekTo}
+                onPlayPause={handlePlayPause}
+                onOpenPlayer={() => navigateToPage('player')}
               />
-            </div>
+            )}
+          </AnimatePresence>
 
-            {/* Primary Apple Liquid Glass Playback Lenses + Compact Queue Controls + Volume */}
-            <div
-              className={`w-full mt-4 flex flex-col items-center gap-3 transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                isFocusMode
-                  ? 'opacity-10 scale-[0.98] pointer-events-none'
-                  : 'opacity-100 scale-100'
-              }`}
-            >
-              <div className="flex items-center justify-center gap-5 sm:gap-7">
-                <button
-                  type="button"
-                  onClick={handleSwipePrevTrack}
-                  aria-label="Previous track"
-                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full hover:bg-white/[0.08] glass-press flex items-center justify-center text-white/70 hover:text-white/95 cursor-pointer"
-                >
-                  <SkipBack className="w-[18px] h-[18px] stroke-[1.75]" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSeekRelative(-10)}
-                  aria-label="Seek back 10 seconds"
-                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full liquid-glass liquid-glass-refract glass-press flex items-center justify-center text-white/80 hover:text-white/95 cursor-pointer"
-                >
-                  <RotateCcw className="w-[19px] h-[19px] stroke-[1.75]" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handlePlayPause}
-                  aria-label={isPlaying ? 'Pause' : 'Play'}
-                  className="w-[68px] h-[68px] min-w-[68px] min-h-[68px] rounded-full liquid-play-lens liquid-glass-refract glass-press flex items-center justify-center text-white/94 cursor-pointer"
-                >
-                  {playRipple && (
-                    <span
-                      key={playRipple.id}
-                      aria-hidden="true"
-                      className="liquid-tap-ripple"
-                      style={{ left: `${playRipple.x}px`, top: `${playRipple.y}px` }}
-                    />
-                  )}
-                  <span className="relative z-10 w-6 h-6 flex items-center justify-center">
-                    <Pause
-                      className={`absolute w-[24px] h-[24px] stroke-[1.75] fill-current transition-[transform,opacity] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                        isPlaying ? 'opacity-100 scale-100 rotate-0' : 'opacity-0 scale-75 -rotate-12'
-                      }`}
-                    />
-                    <Play
-                      className={`absolute w-[24px] h-[24px] stroke-[1.75] fill-current translate-x-[2px] transition-[transform,opacity] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                        isPlaying ? 'opacity-0 scale-75 rotate-12' : 'opacity-100 scale-100 rotate-0'
-                      }`}
-                    />
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSeekRelative(10)}
-                  aria-label="Seek forward 10 seconds"
-                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full liquid-glass liquid-glass-refract glass-press flex items-center justify-center text-white/80 hover:text-white/95 cursor-pointer"
-                >
-                  <RotateCw className="w-[19px] h-[19px] stroke-[1.75]" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleSwipeNextTrack}
-                  aria-label="Next track"
-                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full hover:bg-white/[0.08] glass-press flex items-center justify-center text-white/70 hover:text-white/95 cursor-pointer"
-                >
-                  <SkipForward className="w-[18px] h-[18px] stroke-[1.75]" />
-                </button>
-              </div>
-
-              {/* Compact Shuffle · Volume · Repeat · Up Next Row */}
-              <div className="flex items-center justify-center gap-3 w-full">
-                <button
-                  type="button"
-                  onClick={() => onChangePlaybackMode({ shuffle: !playbackMode.shuffle })}
-                  aria-pressed={playbackMode.shuffle}
-                  aria-label={`Shuffle ${playbackMode.shuffle ? 'on' : 'off'}`}
-                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full hover:bg-white/[0.07] flex items-center justify-center cursor-pointer"
-                  style={{ color: playbackMode.shuffle ? 'var(--accent)' : 'var(--text-tertiary)' }}
-                >
-                  <Shuffle className="w-4 h-4 stroke-[1.75]" />
-                </button>
-
-                <VolumePillControl
-                  volume={volume}
-                  onChange={onVolumeChange}
-                  dimmed={isFocusMode}
-                />
-
-                <button
-                  type="button"
-                  onClick={cycleRepeatMode}
-                  aria-label={`Repeat: ${playbackMode.repeat}`}
-                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full hover:bg-white/[0.07] flex items-center justify-center cursor-pointer"
-                  style={{
-                    color: playbackMode.repeat !== 'off' ? 'var(--accent)' : 'var(--text-tertiary)',
-                  }}
-                >
-                  {playbackMode.repeat === 'one' ? (
-                    <Repeat1 className="w-4 h-4 stroke-[1.75]" />
-                  ) : (
-                    <Repeat className="w-4 h-4 stroke-[1.75]" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowQueueSheet(true)}
-                  aria-label="Open up next queue"
-                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full hover:bg-white/[0.07] text-white/62 hover:text-white/92 flex items-center justify-center cursor-pointer"
-                >
-                  <ListMusic className="w-4 h-4 stroke-[1.75]" />
-                </button>
-              </div>
-            </div>
-          </main>
-        ) : (
-          <main
-            key={`page-${activePage}`}
-            className="flex-1 min-h-0 w-full flex flex-col py-1"
-          >
-            <Suspense fallback={<PageSkeleton />}>{renderFeaturePage()}</Suspense>
-          </main>
-        )}
-
-        {/* 3. Persistent Floating Liquid Glass Mini-Player when on any separate feature page */}
-        {activePage !== 'player' && (
-          <MiniPlayerBar
-            title={track.title}
-            artist={track.artist}
-            albumArtUrl={track.albumArtUrl}
-            isPlaying={isPlaying}
-            positionMs={currentPositionMs}
-            durationMs={durationMs}
-            onPlayPause={handlePlayPause}
-            onOpenPlayer={() => navigateToPage('player')}
+          {/* 4. Apple Liquid Glass Floating Bottom Tab Bar */}
+          <FloatingLiquidDock
+            activePage={activeDockPage}
+            hidden={isSettingsOpen || showQueueSheet}
+            unreadNotesCount={unreadNotesCount}
+            dimmed={activePage === 'player' && isFocusMode}
+            minimized={activePage !== 'player' && isDockMinimized}
+            onSelectPage={(page) => navigateToPage(page)}
           />
-        )}
+        </div>
 
-        {/* 4. Persistent Apple Liquid Glass Floating Navigation Dock */}
-        <FloatingLiquidDock
-          activePage={activeDockPage}
-          hidden={isSettingsOpen || showQueueSheet}
-          unreadNotesCount={unreadNotesCount}
-          dimmed={activePage === 'player' && isFocusMode}
-          onSelectPage={(page) => navigateToPage(page)}
+        {/* Up Next Queue Sheet */}
+        <UpNextQueueSheet
+          isOpen={showQueueSheet}
+          onClose={() => setShowQueueSheet(false)}
+          currentTrack={track}
+          playlist={fullPlaylist}
+          playbackMode={playbackMode}
+          onChangePlaybackMode={onChangePlaybackMode}
+          onSelectTrack={handleSelectTrackWrapped}
         />
       </div>
-
-      {/* Up Next Queue Sheet */}
-      <UpNextQueueSheet
-        isOpen={showQueueSheet}
-        onClose={() => setShowQueueSheet(false)}
-        currentTrack={track}
-        playlist={fullPlaylist}
-        playbackMode={playbackMode}
-        onChangePlaybackMode={onChangePlaybackMode}
-        onSelectTrack={handleSelectTrackWrapped}
-      />
-    </div>
+    </LayoutGroup>
   );
 };

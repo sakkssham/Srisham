@@ -28,117 +28,86 @@ export const SegmentedControllerSwitch: React.FC<SegmentedControllerSwitchProps>
 
   return (
     <div className="w-full flex flex-col items-center gap-2">
-      {/* Container Card */}
-      <div className="w-full liquid-glass-card p-3.5 rounded-[26px] shadow-xl relative overflow-hidden space-y-2.5">
-        <div className="specular-glint" />
-
-        <div className="flex items-center justify-between px-1 relative z-10">
-          <div className="flex items-center gap-1.5">
-            <Radio className="w-3.5 h-3.5 text-emerald-300" />
-            <span className="text-[11px] font-bold tracking-wider uppercase text-white/80">
-              Active Player (DJ)
-            </span>
+      <div className="w-full surface-card p-4 rounded-[20px] space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Radio className="w-4 h-4 text-[var(--accent)]" strokeWidth={1.6} />
+            <span className="text-[14px] font-medium text-white">Active controller</span>
           </div>
-          <span className="text-[10px] text-white/50">
-            Tap either name to switch DJ
-          </span>
+          <span className="text-[13px] text-white/38">Tap a name to switch</span>
         </div>
 
-        {/* The 2-Person Player Selector */}
-        <div className="grid grid-cols-2 gap-2.5 relative z-10">
-          {/* SAKSHAM Button */}
+        <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
             aria-pressed={isSakshamActive}
             onClick={() => onSelectChoice('SAKSHAM')}
-            className={`relative flex flex-col items-center justify-center py-3 px-3 rounded-2xl font-bold tracking-wide transition-all duration-200 active:scale-[0.98] min-h-[58px] cursor-pointer ${
+            className={`relative flex flex-col items-center justify-center py-3 px-3 rounded-[12px] transition active:scale-[0.98] min-h-[60px] cursor-pointer border ${
               isSakshamActive
-                ? 'bg-emerald-400 text-neutral-950 shadow-lg shadow-emerald-400/25 ring-2 ring-emerald-300'
-                : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/80 hover:text-white border border-white/10 backdrop-blur-md'
+                ? 'bg-white text-[#09090B] border-white'
+                : 'bg-[#09090B] hover:border-white/[0.16] text-white/80 border-white/[0.08]'
             }`}
           >
-            <div className="flex items-center gap-1.5 text-sm sm:text-base font-black">
-              {isSakshamActive ? (
-                <Crown className="w-4 h-4 fill-current text-neutral-950 shrink-0" />
-              ) : null}
-              <span>SAKSHAM</span>
+            <div className="flex items-center gap-1.5 text-[14px] font-medium">
+              {isSakshamActive && <Crown className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />}
+              <span>Saksham</span>
               {myIdentity === 'SAKSHAM' && (
-                <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
-                  isSakshamActive ? 'bg-neutral-950/20 text-neutral-900' : 'bg-white/10 text-white/70'
-                }`}>
+                <span
+                  className={`text-[13px] px-2 py-0.5 rounded-full ${
+                    isSakshamActive ? 'bg-black/10 text-[#09090B]' : 'bg-white/[0.06] text-white/62'
+                  }`}
+                >
                   You
                 </span>
               )}
             </div>
-
             <span
-              className={`text-[10px] mt-0.5 font-medium ${
-                isSakshamActive
-                  ? 'text-neutral-950/90 font-bold flex items-center gap-1'
-                  : 'text-white/50'
+              className={`text-[13px] mt-0.5 ${
+                isSakshamActive ? 'text-[#09090B]/70' : 'text-white/38'
               }`}
             >
-              {isSakshamActive ? (
-                <>
-                  <Sparkles className="w-2.5 h-2.5" />
-                  <span>Now Playing (DJ)</span>
-                </>
-              ) : (
-                'Tap to switch to Saksham'
-              )}
+              {isSakshamActive ? 'In control' : 'Switch control'}
             </span>
           </button>
 
-          {/* HER Button */}
           <button
             type="button"
             aria-pressed={isHerActive}
             onClick={() => onSelectChoice('HER')}
-            className={`relative flex flex-col items-center justify-center py-3 px-3 rounded-2xl font-bold tracking-wide transition-all duration-200 active:scale-[0.98] min-h-[58px] cursor-pointer ${
+            className={`relative flex flex-col items-center justify-center py-3 px-3 rounded-[12px] transition active:scale-[0.98] min-h-[60px] cursor-pointer border ${
               isHerActive
-                ? 'bg-emerald-400 text-neutral-950 shadow-lg shadow-emerald-400/25 ring-2 ring-emerald-300'
-                : 'bg-white/[0.04] hover:bg-white/[0.08] text-white/80 hover:text-white border border-white/10 backdrop-blur-md'
+                ? 'bg-white text-[#09090B] border-white'
+                : 'bg-[#09090B] hover:border-white/[0.16] text-white/80 border-white/[0.08]'
             }`}
           >
-            <div className="flex items-center gap-1.5 text-sm sm:text-base font-black">
-              {isHerActive ? (
-                <Crown className="w-4 h-4 fill-current text-neutral-950 shrink-0" />
-              ) : null}
-              <span>HER</span>
+            <div className="flex items-center gap-1.5 text-[14px] font-medium">
+              {isHerActive && <Crown className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />}
+              <span>Partner</span>
               {myIdentity === 'HER' && (
-                <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
-                  isHerActive ? 'bg-neutral-950/20 text-neutral-900' : 'bg-white/10 text-white/70'
-                }`}>
+                <span
+                  className={`text-[13px] px-2 py-0.5 rounded-full ${
+                    isHerActive ? 'bg-black/10 text-[#09090B]' : 'bg-white/[0.06] text-white/62'
+                  }`}
+                >
                   You
                 </span>
               )}
             </div>
-
             <span
-              className={`text-[10px] mt-0.5 font-medium ${
-                isHerActive
-                  ? 'text-neutral-950/90 font-bold flex items-center gap-1'
-                  : 'text-white/50'
+              className={`text-[13px] mt-0.5 ${
+                isHerActive ? 'text-[#09090B]/70' : 'text-white/38'
               }`}
             >
-              {isHerActive ? (
-                <>
-                  <Sparkles className="w-2.5 h-2.5" />
-                  <span>Now Playing (DJ)</span>
-                </>
-              ) : (
-                'Tap to switch to Her'
-              )}
+              {isHerActive ? 'In control' : 'Switch control'}
             </span>
           </button>
         </div>
 
-        {/* Sync Status Banner */}
-        <div className="text-[11px] text-white/50 text-center flex items-center justify-center gap-1.5 pt-0.5 relative z-10">
+        <div className="text-[13px] text-white/62 text-center flex items-center justify-center gap-1.5 pt-0.5">
           <span>Synced across both phones</span>
-          <span className="text-white/30">•</span>
-          <span className="text-white/90 font-medium">
-            {currentDJ === myIdentity ? 'You are the DJ' : `${currentDJ} is the DJ`}
+          <span className="text-white/38">·</span>
+          <span className="text-white font-medium">
+            {currentDJ === myIdentity ? 'You are controlling' : 'Partner is controlling'}
           </span>
         </div>
       </div>

@@ -19,6 +19,11 @@ import { LiquidGlassMood } from './lib/mood-theme.js';
 import { apiJson, clearInMemorySessionToken } from './lib/api-client.js';
 import { getCanonicalTrackKey } from './lib/playlist-nav.js';
 import {
+  applyUiScaleToDocument,
+  loadSavedUiScale,
+  saveUiScale,
+} from './lib/ui-scale.js';
+import {
   auth,
   db,
   googleAuthProvider,
@@ -98,8 +103,18 @@ export default function App() {
     return localStorage.getItem('synctwo_visual_effects_full') === 'true';
   });
 
+  const [uiScale, setUiScale] = useState<number>(() => {
+    const initial = loadSavedUiScale();
+    applyUiScaleToDocument(initial);
+    return initial;
+  });
+
   const [showSpotifyModal, setShowSpotifyModal] = useState<boolean>(false);
   const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
+
+  useEffect(() => {
+    applyUiScaleToDocument(uiScale);
+  }, [uiScale]);
 
   // Remove any legacy insecure localStorage secrets from older builds
   useEffect(() => {
@@ -333,6 +348,12 @@ export default function App() {
     setVisualEffectsFull(val);
     localStorage.setItem('synctwo_visual_effects_full', val ? 'true' : 'false');
   };
+
+  const handleUiScaleChange = useCallback((nextScale: number) => {
+    const saved = saveUiScale(nextScale);
+    setUiScale(saved);
+    applyUiScaleToDocument(saved);
+  }, []);
 
   const handleDelayTrimChange = useCallback((val: number) => {
     setDelayTrimMs(val);
@@ -715,8 +736,8 @@ export default function App() {
 
   if (bootstrapping || !authReady) {
     return (
-      <div className="min-h-[100dvh] w-full bg-[#050506] flex items-center justify-center text-white/64 text-[13px]">
-        <div className="liquid-glass px-5 py-3 rounded-full">Opening your room…</div>
+      <div className="min-h-[100dvh] w-full bg-[#09090B] flex items-center justify-center text-white/62 text-[14px]">
+        <div className="surface-card px-5 py-3 rounded-full">Opening your room…</div>
       </div>
     );
   }
@@ -736,17 +757,16 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-[100dvh] w-full bg-[#050506] relative overflow-hidden">
+    <div className="min-h-[100dvh] w-full bg-[#09090B] relative overflow-hidden">
       {/* In-app PWA update notification */}
       {swWaitingWorker && (
         <div className="fixed top-4 inset-x-4 z-50 max-w-[360px] mx-auto">
-          <div className="liquid-glass-sheet rounded-full px-4 py-2.5 flex items-center justify-between gap-3 text-[12px]">
-            <span className="text-white/90">A newer version is ready</span>
+          <div className="lg-sheet rounded-full px-4 py-2.5 flex items-center justify-between gap-3 text-[13px]">
+            <span className="text-white">A newer version is ready</span>
             <button
               type="button"
               onClick={handleApplySwUpdate}
-              className="px-3 py-1 rounded-full font-medium cursor-pointer"
-              style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+              className="px-3.5 py-1 rounded-full font-medium bg-white text-[#09090B] cursor-pointer"
             >
               Update
             </button>
@@ -870,6 +890,8 @@ export default function App() {
         onToggleKeepScreenOn={handleToggleKeepScreenOn}
         visualEffectsFull={visualEffectsFull}
         onToggleVisualEffectsFull={handleToggleVisualEffectsFull}
+        uiScale={uiScale}
+        onChangeUiScale={handleUiScaleChange}
       />
     </div>
   );

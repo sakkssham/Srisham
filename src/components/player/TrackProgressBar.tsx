@@ -4,6 +4,7 @@
  */
 
 import React, { useRef, useState, useCallback } from 'react';
+import { RollingNumber } from '../ui/MotionPrimitives.js';
 
 interface TrackProgressBarProps {
   currentPositionMs: number;
@@ -25,14 +26,6 @@ function formatRemainingTrackTime(remainingMs: number): string {
   return `-${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
 }
 
-/**
- * Hairline liquid-glass progress bar:
- * - 4px calm resting track, expands smoothly to 8px on touch/drag
- * - Accent-colored fill with faint ambient glow
- * - 44px-tall invisible touch hitbox
- * - Floating time bubble while dragging
- * - 12px tabular-nums timestamps
- */
 export const TrackProgressBar: React.FC<TrackProgressBarProps> = ({
   currentPositionMs,
   durationMs,
@@ -62,16 +55,12 @@ export const TrackProgressBar: React.FC<TrackProgressBarProps> = ({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
-    if (e.currentTarget.setPointerCapture) {
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {}
-    }
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      try {
-        navigator.vibrate(8);
-      } catch {}
-    }
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {}
+    try {
+      navigator.vibrate?.(8);
+    } catch {}
     const nextMs = computeMsFromClientX(e.clientX);
     setDragMs(nextMs);
     setIsDragging(true);
@@ -85,7 +74,7 @@ export const TrackProgressBar: React.FC<TrackProgressBarProps> = ({
 
   const handlePointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isDragging) return;
-    if (e.currentTarget.hasPointerCapture && e.currentTarget.hasPointerCapture(e.pointerId)) {
+    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
       } catch {}
@@ -117,7 +106,6 @@ export const TrackProgressBar: React.FC<TrackProgressBarProps> = ({
 
   return (
     <div className="relative w-full select-none">
-      {/* 44px-tall invisible interactive touch hitbox */}
       <div
         ref={trackRef}
         role="slider"
@@ -133,69 +121,58 @@ export const TrackProgressBar: React.FC<TrackProgressBarProps> = ({
         onPointerCancel={handlePointerUpOrCancel}
         onKeyDown={handleKeyDown}
         style={{ touchAction: 'none' }}
-        className="relative w-full h-11 min-h-[44px] flex items-center cursor-pointer group rounded-full"
+        className="group relative flex h-11 min-h-[44px] w-full cursor-pointer items-center rounded-full"
       >
-        {/* Hairline Track: 4px resting, expands to 8px on touch via transform: scaleY */}
         <div
-          className="relative w-full h-[4px] rounded-full overflow-hidden transition-transform duration-150 ease-[cubic-bezier(0.22,1.18,0.36,1)]"
+          className="relative h-[4px] w-full overflow-hidden rounded-full bg-white/14 transition-transform duration-150"
           style={{
-            backgroundColor: 'rgba(255, 255, 255, 0.14)',
-            transform: isDragging ? 'scaleY(2)' : 'scaleY(1)',
+            transform: isDragging ? 'scaleY(1.8)' : 'scaleY(1)',
           }}
         >
-          {/* Filled Portion tinted with dynamic album accent */}
           <div
             className="absolute inset-y-0 left-0 rounded-full"
             style={{
               width: `${percent}%`,
               backgroundColor: 'var(--accent)',
-              boxShadow: '0 0 12px var(--glow)',
             }}
           />
         </div>
 
-        {/* Minimal Thumb (subtle at rest, grows smoothly on hover/drag) */}
         <div
           aria-hidden="true"
-          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 pointer-events-none"
+          className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
           style={{ left: `${percent}%` }}
         >
           <span
-            className={`block w-2.5 h-2.5 rounded-full transition-transform duration-150 ease-[cubic-bezier(0.22,1.18,0.36,1)] ${
+            className={`block h-3 w-3 rounded-full bg-white transition-transform duration-150 ${
               isDragging
-                ? 'scale-[1.45] opacity-100'
-                : 'scale-90 opacity-90 group-hover:scale-125'
+                ? 'scale-125 opacity-100'
+                : 'scale-90 opacity-95 group-hover:scale-110'
             }`}
-            style={{
-              backgroundColor: 'rgba(255, 255, 255, 0.94)',
-              boxShadow: '0 0 12px var(--glow), 0 2px 6px rgba(0, 0, 0, 0.6)',
-            }}
           />
         </div>
 
-        {/* Floating Time Bubble While Dragging */}
         <div
           aria-hidden={!isDragging}
-          className={`absolute -top-6 -translate-x-1/2 pointer-events-none transition-[transform,opacity] duration-150 ease-out z-30 ${
-            isDragging ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1'
+          className={`pointer-events-none absolute -top-7 z-30 -translate-x-1/2 transition-[transform,opacity] duration-150 ${
+            isDragging ? 'translate-y-0 opacity-100' : 'translate-y-1 opacity-0'
           }`}
           style={{ left: `${clampedTooltipPercent}%` }}
         >
-          <span className="liquid-glass inline-block px-2.5 py-1 rounded-full text-[11px] font-medium tabular-nums text-white/92">
+          <span className="surface-elevated inline-block rounded-full px-2.5 py-1 text-[13px] font-medium tabular-nums text-white">
             {formatTrackTime(activeMs)}
           </span>
         </div>
       </div>
 
-      {/* Elapsed & Remaining Timestamps (12px tabular-nums) */}
       <div
-        className={`flex justify-between items-center -mt-2 text-[12px] font-medium tabular-nums transition-opacity duration-150 ${
+        className={`-mt-2 flex items-center justify-between text-[13px] font-normal tabular-nums transition-opacity duration-150 ${
           isDragging ? 'opacity-35' : 'opacity-100'
         }`}
         style={{ color: 'var(--text-secondary)' }}
       >
-        <span>{formatTrackTime(activeMs)}</span>
-        <span>{formatRemainingTrackTime(remainingMs)}</span>
+        <RollingNumber value={formatTrackTime(activeMs)} />
+        <RollingNumber value={formatRemainingTrackTime(remainingMs)} />
       </div>
     </div>
   );
